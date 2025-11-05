@@ -2,8 +2,8 @@
 *.log
 outputs/
 data/
-# submodules/
-# results/
+submodules/
+results/
 
 # 临时数据
 *.tmp

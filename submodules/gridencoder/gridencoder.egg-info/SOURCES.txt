@@ -1,6 +1,8 @@
 setup.py
 /home/yhy/HAC+++/submodules/gridencoder/src/bindings.cpp
 /home/yhy/HAC+++/submodules/gridencoder/src/gridencoder.cu
+/home/yhy/biasGS/submodules/gridencoder/src/bindings.cpp
+/home/yhy/biasGS/submodules/gridencoder/src/gridencoder.cu
 gridencoder.egg-info/PKG-INFO
 gridencoder.egg-info/SOURCES.txt
 gridencoder.egg-info/dependency_links.txt

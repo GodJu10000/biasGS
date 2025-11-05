@@ -32,10 +32,13 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
 
     anchor = pc.get_anchor[visible_mask]
     feat = pc._anchor_feat[visible_mask]
+    # feat = pc.get_feat(step)[visible_mask]
     grid_offsets = pc._offset[visible_mask]
     grid_scaling = pc.get_scaling[visible_mask]
     binary_grid_masks = pc.get_mask[visible_mask]  # [N_vis, 10, 1] 
-    mask_anchor = pc.get_mask_anchor[visible_mask]
+    # base_feat = pc.calc_interp_feat_base(anchor)
+
+    # mask_anchor = pc.get_mask_anchor[visible_mask]
 
     # bit_per_ac_feat = None
     # bit_per_nac_feat = None
@@ -62,8 +65,11 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             feat = feat + torch.empty_like(feat).uniform_(-0.5, 0.5) * Q_feat
             grid_scaling = grid_scaling + torch.empty_like(grid_scaling).uniform_(-0.5, 0.5) * Q_scaling
             grid_offsets = grid_offsets + torch.empty_like(grid_offsets).uniform_(-0.5, 0.5) * Q_offsets
-
-        if step == 100:
+        # if step > 3000:
+        #     bit_scaling = pc.compress_scaling(noised_scaling=None, Q_scaling=Q_scaling, iteration=step)
+        #     bit_per_scaling_param = torch.sum(bit_scaling) / bit_scaling.numel()
+            
+        if step == 10000:
             pc.update_anchor_bound()
             pc.encoding_xyz_config()
             # pc.sp_config()
@@ -72,16 +78,17 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             # pc.VM_config()
             # pc.triplane_config()
             # pc.mlp_knn_config()
-            pc.feat_q_config()
+            # pc.feat_q_config()
             # pc.feat_weight_config()
             # pc.feat_mask_config()
 
         # if step ==15_000:
         #     pc.triplane_net_config()
+        # if step == 28_000:
+        #     pc.vq_config()
 
-        if step > 100:
+        if step > 10000:
             
-
             # for rendering
             # feat_context_orig = pc.calc_interp_feat(anchor)
             # feat_context = pc.get_grid_mlp(feat_context_orig)
@@ -90,7 +97,7 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
 
             # hyper_prior = pc.query_triplane(anchor)
             hyper_prior = pc.calc_interp_feat(anchor)
-            print("step", step)
+            # print("step", step)
             # plane_context = pc.query_triplane(anchor)
             
 
@@ -102,18 +109,21 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             #     torch.split(plane_context, split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)
 
             # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
-            #     torch.split(pc.mlp_VM(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)
-            # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
-            #     torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)
+            # #     torch.split(pc.mlp_VM(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)
 
+            # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_feat_adj, Q_scaling_adj, Q_offsets_adj = \
+            #     torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1, 1], dim=-1)
+
+            mean_offsets, scale_offsets, Q_feat_adj, Q_offsets_adj = \
+                torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)
 
             # with torch.no_grad():
             #     anchor_int = pc.voxelize(anchor)
             #     level_signs, _ = pc.get_level_indices(anchor_int, decoding=True)
             # Q_feat_adj = pc.mlp_feat_Q.forward(hyper_prior, level_signs)
             
-            
-            Q_feat_adj, Q_scaling_adj, Q_offsets_adj = torch.split(pc.mlp_feat_Q(hyper_prior), split_size_or_sections=[1, 1, 1], dim=-1)
+            # Q_feat_adj = pc.mlp_feat_Q(hyper_prior)
+            # Q_feat_adj, Q_scaling_adj, Q_offsets_adj = torch.split(pc.mlp_feat_Q(hyper_prior), split_size_or_sections=[1, 1, 1], dim=-1)
             # Q_feat_adj = pc.mlp_feat_Q(anchor)
 
             # Q_feat_adj_base = Q_feat_adj[..., :pc.base_feat_dim]
@@ -129,6 +139,8 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             # Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
             Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj)).view(-1, pc.n_offsets, 3)
             feat = feat + torch.empty_like(feat).uniform_(-0.5, 0.5) * Q_feat
+            # feat[:, pc.base_feat_dim:] = feat[:, pc.base_feat_dim:] + torch.empty_like(feat[:, pc.base_feat_dim:]).uniform_(-0.5, 0.5) * Q_feat
+
             # feat = QuantizeWithGrad.apply(feat, Q_feat)
             # feat = STE_multistep.apply(feat, Q_feat)
             # feat = quantize_ste(feat/Q_feat)*Q_feat
@@ -165,15 +177,15 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             # Q_feat_chosen = Q_feat[visible_choose_idx]
 
             choose_idx = torch.rand_like(pc.get_anchor[:, 0]) <= 0.05
-            choose_idx =  choose_idx & pc.get_mask_anchor.to(torch.bool)[:, 0]
+            # choose_idx =  choose_idx & pc.get_mask_anchor.to(torch.bool)[:, 0]
 
             anchor_chosen = pc.get_anchor[choose_idx]
             feat_chosen = pc._anchor_feat[choose_idx]
+            # feat_chosen = pc.get_feat(step)[choose_idx]
             grid_offsets_chosen = pc._offset[choose_idx]
             grid_scaling_chosen = pc.get_scaling[choose_idx]
             binary_grid_masks_chosen = pc.get_mask[choose_idx]  # [N, 10, 1]
             mask_anchor_chosen = pc.get_mask_anchor[choose_idx]  # [N, 1]
-
 
             # feat_context_orig = pc.calc_interp_feat(anchor_chosen)
             # feat_context = pc.get_grid_mlp(feat_context_orig)
@@ -204,11 +216,15 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
 
             # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
             #     torch.split(pc.mlp_VM(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)      # ori
-            # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
-            #     torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)
-            
-            mean_offsets, scale_offsets = \
-                torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[3*pc.n_offsets, 3*pc.n_offsets], dim=-1)   
+
+            # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_feat_adj, Q_scaling_adj, Q_offsets_adj = \
+            #     torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1, 1], dim=-1)
+
+            mean_offsets, scale_offsets, Q_feat_adj, Q_offsets_adj = \
+                torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)            
+
+            # mean_scaling, scale_scaling, mean_offsets, scale_offsets = \
+            #     torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets], dim=-1)   
             
             # # visible trick
             # mean_scaling = mean_scaling[visible_choose_idx]
@@ -223,7 +239,8 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             #     level_signs, _ = pc.get_level_indices(anchor_chosen_int, decoding=True)
             # Q_feat_adj = pc.mlp_feat_Q.forward(hyper_prior, level_signs)
 
-            Q_feat_adj, Q_scaling_adj, Q_offsets_adj = torch.split(pc.mlp_feat_Q(hyper_prior), split_size_or_sections=[1, 1, 1], dim=-1)
+            # Q_feat_adj = pc.mlp_feat_Q(hyper_prior)
+            # Q_feat_adj, Q_scaling_adj, Q_offsets_adj = torch.split(pc.mlp_feat_Q(hyper_prior), split_size_or_sections=[1, 1, 1], dim=-1)
             # feat_weight = pc.mlp_feat_weight(hyper_prior)   # [N, knn]
             # feat_weight = torch.softmax(feat_weight, dim=1)
             # Q_feat_adj = pc.mlp_feat_Q(anchor_chosen)
@@ -242,10 +259,16 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             Q_feat = Q_feat * (1 + torch.tanh(Q_feat_adj)) + epsilon
             # Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
             Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj)).view(-1, pc.n_offsets, 3)
-            feat_chosen = feat_chosen + torch.empty_like(feat_chosen).uniform_(-0.5, 0.5) * Q_feat        # ori
+            # if step>28_000:
+            #     bias_feat_chosen = feat_chosen[:, pc.base_feat_dim:]
+            #     feat_chosen[:, pc.base_feat_dim:] = bias_feat_chosen + torch.empty_like(bias_feat_chosen).uniform_(-0.5, 0.5) * Q_feat 
+            # else:   
+            #     feat_chosen = feat_chosen + torch.empty_like(feat_chosen).uniform_(-0.5, 0.5) * Q_feat        # ori
+            feat_chosen = feat_chosen + torch.empty_like(feat_chosen).uniform_(-0.5, 0.5) * Q_feat
 
-            # if step%100 ==0:
-            #     print(feat_chosen[:10, 10:])
+            # with torch.no_grad():
+            #     if step%200 ==0:
+            #         print("Q_feat:", Q_feat[:20])
 
             # ori
             grid_scaling_chosen = grid_scaling_chosen + torch.empty_like(grid_scaling_chosen).uniform_(-0.5, 0.5) * Q_scaling
@@ -262,9 +285,12 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             # Bch_ctx, Ech_ctx = pc.get_deform_mlp.forward(feat_chosen, binary_grid_masks_chosen)
             # mean, scale = pc.get_param_mlp(hyper_prior, Bch_ctx, Ech_ctx, binary_grid_masks_chosen)
 
+            # ch_ctx = pc.get_deform_mlp.forward(feat_chosen[:, :pc.base_feat_dim])
             ch_ctx = pc.get_deform_mlp.forward(feat_chosen)
+            # ch_ctx = pc.calc_interp_feat_base(anchor_chosen)
             mean, scale = pc.get_param_mlp(hyper_prior, ch_ctx)
             # mean, scale = pc.get_param_mlp(hyper_prior)
+            # bit_feat = pc.entropy_gaussian(feat_chosen[:, pc.base_feat_dim:], mean, scale, Q_feat, pc._anchor_feat.mean())
             bit_feat = pc.entropy_gaussian(feat_chosen, mean, scale, Q_feat, pc._anchor_feat.mean())
 
             # sp_anchor_sign = pc.spatial_anchor_sign[choose_idx]  
@@ -602,16 +628,16 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
 
             binary_feat_mask = torch.ones_like(bit_feat)
             binary_feat_mask[..., pc.base_feat_dim:] = binary_grid_masks_chosen.repeat(1, 1, pc.bias_dim).view(-1, pc.bias_dim*pc.n_offsets)
+            # binary_feat_mask = binary_grid_masks_chosen.repeat(1, 1, pc.bias_dim).view(-1, pc.bias_dim*pc.n_offsets)
 
-            binary_grid_masks_chosen = binary_grid_masks_chosen.repeat(1, 1, 3).view(-1, 3*pc.n_offsets)
+            binary_offsets_masks_chosen = binary_grid_masks_chosen.repeat(1, 1, 3).view(-1, 3*pc.n_offsets)
 
             bit_feat_1 = bit_feat * mask_anchor_chosen * binary_feat_mask
             # bit_scaling = pc.entropy_gaussian.forward(grid_scaling_chosen, mean_scaling, scale_scaling, Q_scaling, pc.get_scaling.mean())
-            bit_scaling = pc.compress_scaling(grid_scaling_chosen, Q_scaling=Q_scaling, iteration=step)
-            # bit_scaling = 1
-            bit_scaling = bit_scaling * mask_anchor_chosen
+            bit_scaling = pc.compress_scaling(choose_idx, Q_scaling=Q_scaling, iteration=step)
+            bit_scaling = bit_scaling * mask_anchor_chosen * 30
             bit_offsets = pc.entropy_gaussian.forward(grid_offsets_chosen, mean_offsets, scale_offsets, Q_offsets.view(-1, 3*pc.n_offsets), pc._offset.mean())
-            bit_offsets = bit_offsets * mask_anchor_chosen * binary_grid_masks_chosen
+            bit_offsets = bit_offsets * mask_anchor_chosen * binary_offsets_masks_chosen
 
             # bit_per_knn = torch.sum(bit_knn) / bit_knn.numel()
             bit_per_feat_param = torch.sum(bit_feat_1) / bit_feat_1.numel()
@@ -620,23 +646,28 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             bit_per_param = (torch.sum(bit_feat_1) + torch.sum(bit_scaling) + torch.sum(bit_offsets)) / \
                             (bit_feat_1.numel() + bit_scaling.numel() + bit_offsets.numel())
 
-            
+            # bit_per_param = (torch.sum(bit_feat_1) + torch.sum(bit_offsets)) / \
+            #                 (bit_feat_1.numel() + bit_offsets.numel())
+                       
             with torch.no_grad():
                 if step%1000==0:
-                    bit_means = bit_feat_1[:, :pc.base_feat_dim]
-                    bit_bias = bit_feat_1[:, pc.base_feat_dim:]
-                    chosen_gaussian_num = torch.sum(binary_grid_masks_chosen.repeat(1, 1, pc.bias_dim))
-                    bit_per_means_param = torch.sum(bit_means) / bit_means.numel()
-                    bit_per_bias_param =  torch.sum(bit_bias) / chosen_gaussian_num
+                    # bit_means = bit_feat_1[:, :pc.base_feat_dim]
+                    # bit_bias = bit_feat_1[:, pc.base_feat_dim:]
 
-                    bit_invalid_bias = (bit_feat*(1-binary_feat_mask))[:, pc.base_feat_dim:]
-                    chosen_invalid_gaussian_num = torch.sum((1-binary_grid_masks_chosen).repeat(1, 1, pc.bias_dim))
-                    bit_per_invalid_bias_param = torch.sum(bit_invalid_bias) / chosen_invalid_gaussian_num
+                    # bit_bias = bit_feat_1
+                    # chosen_gaussian_num = torch.sum(binary_grid_masks_chosen.repeat(1, 1, pc.bias_dim))
+                    # bit_per_means_param = torch.sum(bit_means) / bit_means.numel()
+                    # bit_per_bias_param =  torch.sum(bit_bias) / chosen_gaussian_num
+
+                    # bit_invalid_bias = (bit_feat*(1-binary_feat_mask))[:, pc.base_feat_dim:]
+                    # bit_invalid_bias = (bit_feat*(1-binary_feat_mask))
+                    # chosen_invalid_gaussian_num = torch.sum((1-binary_grid_masks_chosen).repeat(1, 1, pc.bias_dim))
+                    # bit_per_invalid_bias_param = torch.sum(bit_invalid_bias) / chosen_invalid_gaussian_num
 
 
-                    print("bit_per_means_param", bit_per_means_param)
-                    print("bit_per_bias_param", bit_per_bias_param)
-                    print("bit_per_invalid_bias_param", bit_per_invalid_bias_param)
+                    # print("bit_per_means_param", bit_per_means_param)
+                    # print("bit_per_bias_param", bit_per_bias_param)
+                    # print("bit_per_invalid_bias_param", bit_per_invalid_bias_param)
 
                     bit_scaling_xyz = bit_scaling[:, :3]
                     bit_scaling_scale = bit_scaling[:, 3:]
@@ -671,22 +702,25 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
             #     bit_per_ac_feat = torch.sum(bit_ac_feat) / bit_ac_feat.numel()
             #     bit_per_nac_feat = torch.sum(bit_nac_feat) / bit_nac_feat.numel()
 
-    # elif not pc.decoded_version:
-    #     torch.cuda.synchronize(); t1 = time.time()
-    #     feat_context = pc.calc_interp_feat(anchor)
-    #     mean, scale, prob, mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_feat_adj, Q_scaling_adj, Q_offsets_adj = \
-    #         torch.split(pc.get_grid_mlp(feat_context), split_size_or_sections=[pc.feat_dim, pc.feat_dim, pc.feat_dim, 6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1, 1], dim=-1)
+    elif not pc.decoded_version:
+        torch.cuda.synchronize(); t1 = time.time()
+        hyper_prior = pc.calc_interp_feat(anchor)
+        # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_feat_adj, Q_scaling_adj, Q_offsets_adj = \
+        #     torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*pc.n_offsets, 3*pc.n_offsets, 1, 1, 1], dim=-1)
 
-    #     Q_feat_adj = Q_feat_adj.contiguous().repeat(1, mean.shape[-1])
-    #     Q_scaling_adj = Q_scaling_adj.contiguous().repeat(1, mean_scaling.shape[-1])
-    #     Q_offsets_adj = Q_offsets_adj.contiguous().repeat(1, mean_offsets.shape[-1])
-    #     Q_feat = Q_feat * (1 + torch.tanh(Q_feat_adj))
-    #     Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
-    #     Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj)).view(-1, pc.n_offsets, 3)  # [N_visible_anchor, 10, 3]
-    #     feat = (STE_multistep.apply(feat, Q_feat, pc._anchor_feat.mean())).detach()
-    #     grid_scaling = (STE_multistep.apply(grid_scaling, Q_scaling, pc.get_scaling.mean())).detach()
-    #     grid_offsets = (STE_multistep.apply(grid_offsets, Q_offsets, pc._offset.mean())).detach()
-    #     torch.cuda.synchronize(); time_sub = time.time() - t1
+        mean_offsets, scale_offsets, Q_feat_adj, Q_offsets_adj = \
+            torch.split(pc.get_grid_mlp(hyper_prior), split_size_or_sections=[3*pc.n_offsets, 3*pc.n_offsets, 1, 1], dim=-1)
+        
+        Q_feat_adj = Q_feat_adj.contiguous().repeat(1, feat.shape[1])
+        # Q_scaling_adj = Q_scaling_adj.contiguous().repeat(1, grid_scaling.shape[-1])
+        Q_offsets_adj = Q_offsets_adj.contiguous().repeat(1, mean_offsets.shape[-1])
+        Q_feat = Q_feat * (1 + torch.tanh(Q_feat_adj))
+        # Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
+        Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj)).view(-1, pc.n_offsets, 3)  # [N_visible_anchor, 10, 3]
+        feat = (STE_multistep.apply(feat, Q_feat, pc._anchor_feat.mean())).detach()
+        grid_scaling = (STE_multistep.apply(grid_scaling, Q_scaling, pc.get_scaling.mean())).detach()
+        grid_offsets = (STE_multistep.apply(grid_offsets, Q_offsets, pc._offset.mean())).detach()
+        torch.cuda.synchronize(); time_sub = time.time() - t1
 
     else:
         pass
@@ -709,6 +743,8 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
         feat = feat.squeeze(dim=-1)  # [N_visible_anchor, 32]
 
     cat_local_view = torch.cat([ob_view, ob_dist, feat], dim=1)  # [N_visible_anchor, 3+1+32]
+
+    # cat_local_view = torch.cat([ob_view, ob_dist, base_feat], dim=1)  # [N_visible_anchor, 3+1+32]
     
     # cat_local_view = torch.cat([feat, ob_view, ob_dist], dim=1)  # [N_visible_anchor, 32+3+1]
 
@@ -740,6 +776,7 @@ def generate_neural_gaussians(viewpoint_camera, pc : GaussianModel, visible_mask
 
     # post-process cov
     scaling = scaling_repeat[:, 3:] * torch.sigmoid(scale_rot[:, :3])
+    # scaling = scaling_repeat[:, 3:] * scale_rot[:, :3]
     rot = pc.rotation_activation(scale_rot[:, 3:7])  # [N_opacity_pos_gaussian, 4]
 
     offsets = offsets * scaling_repeat[:, :3]  # [N_opacity_pos_gaussian, 3]

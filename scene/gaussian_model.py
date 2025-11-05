@@ -45,7 +45,7 @@ from utils.encodings_cuda import \
     encoder, decoder, \
     encoder_gaussian_chunk, decoder_gaussian_chunk, encoder_gaussian_mixed_chunk, decoder_gaussian_mixed_chunk
 from utils.gpcc_utils import compress_gpcc, decompress_gpcc, calculate_morton_order
-import MinkowskiEngine as ME
+# import MinkowskiEngine as ME
 import faiss
 from einops import rearrange
 import math
@@ -57,6 +57,7 @@ import torch.optim as optim
 from dahuffman import HuffmanCodec
 from dahuffman.huffmancodec import PrefixCodec
 import matplotlib.pyplot as plt
+from vector_quantize_pytorch import VectorQuantize, ResidualVQ
 
 bit2MB_scale = 8 * 1024 * 1024
 MAX_batch_size = 3000
@@ -280,60 +281,60 @@ class Channel_CTX_fea_tiny(nn.Module):
             return mean_adj, scale_adj, prob_adj
 
 
-class Spatial_CTX_fea_Minko(ME.MinkowskiNetwork):
-    def __init__(self, D=3, mask_type: str = "A",):
-        super(Spatial_CTX_fea_Minko, self).__init__(D)
+# class Spatial_CTX_fea_Minko(ME.MinkowskiNetwork):
+#     def __init__(self, D=3, mask_type: str = "A",):
+#         super(Spatial_CTX_fea_Minko, self).__init__(D)
         
-        self.MLP_d0 = nn.Sequential(
-            ME.MinkowskiConvolution(10, 20*2, kernel_size=3, stride=1, bias=False, dimension=3),
-            ME.MinkowskiLeakyReLU(inplace=True),
-            ME.MinkowskiConvolution(20*2, 10*3, kernel_size=1, stride=1, bias=False, dimension=3),
-        ).cuda()
+#         self.MLP_d0 = nn.Sequential(
+#             ME.MinkowskiConvolution(10, 20*2, kernel_size=3, stride=1, bias=False, dimension=3),
+#             ME.MinkowskiLeakyReLU(inplace=True),
+#             ME.MinkowskiConvolution(20*2, 10*3, kernel_size=1, stride=1, bias=False, dimension=3),
+#         ).cuda()
 
-        # self.mask = torch.ones_like(self.MLP_d0[0].weight.data)
-        # _, _, d, h, w = self.mask.size()
-        # self.mask[:, :, 0::2, 0::2, 1::2] = 0
-        # self.mask[:, :, 0::2, 1::2, 0::2] = 0
-        # self.mask[:, :, 1::2, 0::2, 0::2] = 0
-        # self.mask[:, :, 1::2, 1::2, 1::2] = 0
-        # self.mask[:, :, d//2, h // 2, w // 2] = mask_type == "B"
+#         # self.mask = torch.ones_like(self.MLP_d0[0].weight.data)
+#         # _, _, d, h, w = self.mask.size()
+#         # self.mask[:, :, 0::2, 0::2, 1::2] = 0
+#         # self.mask[:, :, 0::2, 1::2, 0::2] = 0
+#         # self.mask[:, :, 1::2, 0::2, 0::2] = 0
+#         # self.mask[:, :, 1::2, 1::2, 1::2] = 0
+#         # self.mask[:, :, d//2, h // 2, w // 2] = mask_type == "B"
 
-    def forward(self, fea_q, coords, anchor_sign, to_dec=-1):  # chctx_v3
-        # fea_q: [N, 50]
-        fea_q[~anchor_sign, ...] = 0
-        d0, d1, d2, d3, d4 = torch.split(fea_q, split_size_or_sections=[10, 10, 10, 10, 10], dim=-1)
-        N = coords.shape[0]
-        batch = torch.zeros(N, 1).cuda().int()
-        coords = torch.cat((batch, coords), dim=1) 
-        # coord_manager = ME.CoordinateManager(D=3)
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        sp_0 = ME.SparseTensor(features=d0, coordinates=coords, device=device)
-        sp_1 = ME.SparseTensor(features=d1, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
-        sp_2 = ME.SparseTensor(features=d2, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
-        sp_3 = ME.SparseTensor(features=d3, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
-        sp_4 = ME.SparseTensor(features=d4, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
+#     def forward(self, fea_q, coords, anchor_sign, to_dec=-1):  # chctx_v3
+#         # fea_q: [N, 50]
+#         fea_q[~anchor_sign, ...] = 0
+#         d0, d1, d2, d3, d4 = torch.split(fea_q, split_size_or_sections=[10, 10, 10, 10, 10], dim=-1)
+#         N = coords.shape[0]
+#         batch = torch.zeros(N, 1).cuda().int()
+#         coords = torch.cat((batch, coords), dim=1) 
+#         # coord_manager = ME.CoordinateManager(D=3)
+#         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+#         sp_0 = ME.SparseTensor(features=d0, coordinates=coords, device=device)
+#         sp_1 = ME.SparseTensor(features=d1, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
+#         sp_2 = ME.SparseTensor(features=d2, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
+#         sp_3 = ME.SparseTensor(features=d3, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
+#         sp_4 = ME.SparseTensor(features=d4, coordinate_map_key=sp_0.coordinate_map_key, coordinate_manager=sp_0.coordinate_manager, device=device)
 
 
-        mean_d0, scale_d0, prob_d0 = torch.chunk(self.MLP_d0(sp_0).F, chunks=3, dim=-1)
-        mean_d1, scale_d1, prob_d1 = torch.chunk(self.MLP_d0(sp_1).F, chunks=3, dim=-1)
-        mean_d2, scale_d2, prob_d2 = torch.chunk(self.MLP_d0(sp_2).F, chunks=3, dim=-1)
-        mean_d3, scale_d3, prob_d3 = torch.chunk(self.MLP_d0(sp_3).F, chunks=3, dim=-1)
-        mean_d4, scale_d4, prob_d4 = torch.chunk(self.MLP_d0(sp_4).F, chunks=3, dim=-1)
-        mean_sp = torch.cat([mean_d0, mean_d1, mean_d2, mean_d3, mean_d4], dim=-1)
-        scale_sp = torch.cat([scale_d0, scale_d1, scale_d2, scale_d3, scale_d4], dim=-1)
-        prob_sp = torch.cat([prob_d0, prob_d1, prob_d2, prob_d3, prob_d4], dim=-1)
+#         mean_d0, scale_d0, prob_d0 = torch.chunk(self.MLP_d0(sp_0).F, chunks=3, dim=-1)
+#         mean_d1, scale_d1, prob_d1 = torch.chunk(self.MLP_d0(sp_1).F, chunks=3, dim=-1)
+#         mean_d2, scale_d2, prob_d2 = torch.chunk(self.MLP_d0(sp_2).F, chunks=3, dim=-1)
+#         mean_d3, scale_d3, prob_d3 = torch.chunk(self.MLP_d0(sp_3).F, chunks=3, dim=-1)
+#         mean_d4, scale_d4, prob_d4 = torch.chunk(self.MLP_d0(sp_4).F, chunks=3, dim=-1)
+#         mean_sp = torch.cat([mean_d0, mean_d1, mean_d2, mean_d3, mean_d4], dim=-1)
+#         scale_sp = torch.cat([scale_d0, scale_d1, scale_d2, scale_d3, scale_d4], dim=-1)
+#         prob_sp = torch.cat([prob_d0, prob_d1, prob_d2, prob_d3, prob_d4], dim=-1)
 
-        if to_dec == 0:
-            return mean_d0, scale_d0, prob_d0
-        if to_dec == 1:
-            return mean_d1, scale_d1, prob_d1
-        if to_dec == 2:
-            return mean_d2, scale_d2, prob_d2
-        if to_dec == 3:
-            return mean_d3, scale_d3, prob_d3
-        if to_dec == 4:
-            return mean_d4, scale_d4, prob_d4
-        return mean_sp, scale_sp, prob_sp
+#         if to_dec == 0:
+#             return mean_d0, scale_d0, prob_d0
+#         if to_dec == 1:
+#             return mean_d1, scale_d1, prob_d1
+#         if to_dec == 2:
+#             return mean_d2, scale_d2, prob_d2
+#         if to_dec == 3:
+#             return mean_d3, scale_d3, prob_d3
+#         if to_dec == 4:
+#             return mean_d4, scale_d4, prob_d4
+#         return mean_sp, scale_sp, prob_sp
     
 class Spatial_CTX_fea_knn(nn.Module):
     def __init__(self):
@@ -503,45 +504,44 @@ class Spatial_CTX_fea_knn_tiny(nn.Module):
 
 #             return ch_ctx
 
+class Channel_CTX(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.ch_ctx0 = nn.Parameter(torch.zeros(size=[1, 5*2]))
+        self.MLP_d1 = nn.Sequential(
+            nn.Linear(5, 5*3),
+            nn.LeakyReLU(inplace=True),
+            nn.Linear(5*3, 5*2),
+        )
+        self.MLP_d2 = nn.Sequential(
+            nn.Linear(10, 50*3),
+            nn.LeakyReLU(inplace=True),
+            nn.Linear(50*3, 50*2),
+        )
 
-# class Channel_CTX(nn.Module):
-#     def __init__(self):
-#         super().__init__()
-#         self.ch_ctx0 = nn.Parameter(torch.zeros(size=[1, 5*2]))
-#         self.MLP_d1 = nn.Sequential(
-#             nn.Linear(5, 5*3),
-#             nn.LeakyReLU(inplace=True),
-#             nn.Linear(5*3, 5*2),
-#         )
-#         self.MLP_d2 = nn.Sequential(
-#             nn.Linear(10, 40*3),
-#             nn.LeakyReLU(inplace=True),
-#             nn.Linear(40*3, 40*2),
-#         )
+    def forward(self, fea_q, to_dec=-1):  # chctx_v3
+        # fea_q: [N, 50]
+        if to_dec == -1:
+            NN = fea_q.shape[0]
+            ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
+            ch_ctx1 = self.MLP_d1(fea_q[..., :5])
+            ch_ctx2 = self.MLP_d2(fea_q[..., :10])
 
-#     def forward(self, fea_q, to_dec=-1):  # chctx_v3
-#         # fea_q: [N, 50]
-#         if to_dec == -1:
-#             NN = fea_q.shape[0]
-#             ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
-#             ch_ctx1 = self.MLP_d1(fea_q[..., :5])
-#             ch_ctx2 = self.MLP_d2(fea_q[..., :10])
+            ch_ctx = torch.cat([ch_ctx0, ch_ctx1, ch_ctx2], dim=-1)
 
-#             ch_ctx = torch.cat([ch_ctx0, ch_ctx1, ch_ctx2], dim=-1)
+            return ch_ctx
 
-#             return ch_ctx
+        elif to_dec == 0:
+            NN = fea_q.shape[0]
+            ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
 
-#         elif to_dec == 0:
-#             NN = fea_q.shape[0]
-#             ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
+            return ch_ctx0
 
-#             return ch_ctx0
+        else:
+            MLP = getattr(self, f"MLP_d{to_dec}")
+            ch_ctx = MLP(fea_q[..., :5*to_dec*(to_dec+1)/2])
 
-#         else:
-#             MLP = getattr(self, f"MLP_d{to_dec}")
-#             ch_ctx = MLP(fea_q[..., :5*to_dec*(to_dec+1)/2])
-
-#             return ch_ctx
+            return ch_ctx
         
 # class Channel_CTX(nn.Module):
 #     def __init__(self):
@@ -740,47 +740,94 @@ class Spatial_CTX_fea_knn_tiny(nn.Module):
 #         else:
 #             raise ValueError("Wrong input in Channel_CTX")     
 
+# class Channel_CTX(nn.Module):
+#     def __init__(self):
+#         super().__init__()
+#         self.MLP_d0 = nn.Sequential(
+#             nn.Linear(10, 40*3),
+#             nn.LeakyReLU(inplace=True),
+#             nn.Linear(40*3, 40*2),
+#         )
 
+#     def forward(self, fea_q, to_dec=-1):  # chctx_v3
+#         # fea_q: [N, 50]
+#         if to_dec == -1:
+#             ch_ctx = self.MLP_d0(fea_q)
 
-class Channel_CTX(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.ch_ctx0 = nn.Parameter(torch.zeros(size=[1, 5*2]))
-        self.MLP_d1 = nn.Sequential(
-            nn.Linear(5, 5*3),
-            nn.LeakyReLU(inplace=True),
-            nn.Linear(5*3, 5*2),
-        )
-        self.MLP_d2 = nn.Sequential(
-            nn.Linear(10, 40*3),
-            nn.LeakyReLU(inplace=True),
-            nn.Linear(40*3, 40*2),
-        )
+#             return ch_ctx
 
-    def forward(self, fea_q, to_dec=-1):  # chctx_v3
-        # fea_q: [N, 50]
-        if to_dec == -1:
-            NN = fea_q.shape[0]
-            ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
-            ch_ctx1 = self.MLP_d1(fea_q[..., :5])
-            ch_ctx2 = self.MLP_d2(fea_q[..., :10])
+# class Channel_CTX(nn.Module):
+#     def __init__(self):
+#         super().__init__()
+#         self.ch_ctx0 = nn.Parameter(torch.zeros(size=[1, 10*2]))
+#         self.MLP_d1 = nn.Sequential(
+#             nn.Linear(10, 40*3),
+#             nn.LeakyReLU(inplace=True),
+#             nn.Linear(40*3, 40*2),
+#         )
 
-            ch_ctx = torch.cat([ch_ctx0, ch_ctx1, ch_ctx2], dim=-1)
-            # ch_ctx = torch.cat([ch_ctx0, ch_ctx1], dim=-1)
+#     def forward(self, fea_q, to_dec=-1):  # chctx_v3
+#         # fea_q: [N, 50]
+#         if to_dec == -1:
+#             NN = fea_q.shape[0]
+#             ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
+#             ch_ctx1 = self.MLP_d1(fea_q[..., :10])
 
-            return ch_ctx
+#             ch_ctx = torch.cat([ch_ctx0, ch_ctx1], dim=-1)
+#             # ch_ctx = torch.cat([ch_ctx0, ch_ctx1], dim=-1)
 
-        elif to_dec == 0:
-            NN = fea_q.shape[0]
-            ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
+#             return ch_ctx
 
-            return ch_ctx0
+#         elif to_dec == 0:
+#             NN = fea_q.shape[0]
+#             ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
 
-        else:
-            MLP = getattr(self, f"MLP_d{to_dec}")
-            ch_ctx = MLP(fea_q[..., :5*to_dec*(to_dec+1)/2])
+#             return ch_ctx0
+#         else:
+#             MLP = getattr(self, f"MLP_d{to_dec}")
+#             ch_ctx = MLP(fea_q[..., :5*to_dec*(to_dec+1)/2])
 
-            return ch_ctx
+#             return ch_ctx
+        
+
+# class Channel_CTX(nn.Module):
+#     def __init__(self):
+#         super().__init__()
+#         self.ch_ctx0 = nn.Parameter(torch.zeros(size=[1, 5*2]))
+#         self.MLP_d1 = nn.Sequential(
+#             nn.Linear(5, 5*3),
+#             nn.LeakyReLU(inplace=True),
+#             nn.Linear(5*3, 5*2),
+#         )
+#         self.MLP_d2 = nn.Sequential(
+#             nn.Linear(10, 40*3),
+#             nn.LeakyReLU(inplace=True),
+#             nn.Linear(40*3, 40*2),
+#         )
+
+#     def forward(self, fea_q, to_dec=-1):  # chctx_v3
+#         # fea_q: [N, 50]
+#         if to_dec == -1:
+#             NN = fea_q.shape[0]
+#             ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
+#             ch_ctx1 = self.MLP_d1(fea_q[..., :5])
+#             ch_ctx2 = self.MLP_d2(fea_q[..., :10])
+
+#             ch_ctx = torch.cat([ch_ctx0, ch_ctx1, ch_ctx2], dim=-1)
+#             # ch_ctx = torch.cat([ch_ctx0, ch_ctx1], dim=-1)
+
+#             return ch_ctx
+
+#         elif to_dec == 0:
+#             NN = fea_q.shape[0]
+#             ch_ctx0 = self.ch_ctx0.repeat(NN, 1)
+
+#             return ch_ctx0
+#         else:
+#             MLP = getattr(self, f"MLP_d{to_dec}")
+#             ch_ctx = MLP(fea_q[..., :5*to_dec*(to_dec+1)/2])
+
+#             return ch_ctx
 
 
 # class Spatial_CTX(nn.Module):
@@ -1109,7 +1156,6 @@ class Spatial_CTX(nn.Module):
             for _ in range(num_groups-1)
         ])
 
-
     def forward(self, feat_q=None, mask_list=[], choose_idx=None, ch_to_dec=-1, decoding=False, group_to_dec=-1):
         # fea_q: (nonanchor_num, knn, fea_num)
         # fea_q shape: (B, knn, sum(dims)) e.g. (N, K, 50)
@@ -1243,7 +1289,6 @@ class Spatial_CTX(nn.Module):
 #             return means, scales
 
 
-
 # class Param_Aggregation(nn.Module):
 #     def __init__(self):
 #         super().__init__()
@@ -1311,7 +1356,57 @@ class Spatial_CTX(nn.Module):
 
 #             return means, scales
         
+# class Param_Aggregation(nn.Module):
+#     def __init__(self):
+#         super().__init__()
 
+#         self.MLP_d0 = nn.Sequential(
+#             nn.Linear(96+96, 60*3),
+#             nn.LeakyReLU(inplace=True),
+#             nn.Linear(60*3, 60*2),
+#         )
+#     def forward(self, hyper_prior, ch_ctx, to_dec=-1):
+#         if to_dec == -1:
+#             means, scales = torch.chunk(self.MLP_d0(torch.cat([hyper_prior, ch_ctx], dim=1)), chunks=2, dim=-1)            
+#             return means, scales
+        
+# class Param_Aggregation(nn.Module):
+#     def __init__(self):
+#         super().__init__()
+
+#         self.MLP_d0 = nn.Sequential(
+#             nn.Linear(96+10*2, 10*3),
+#             nn.LeakyReLU(inplace=True),
+#             nn.Linear(10*3, 10*2),
+#         )
+
+#         self.MLP_d1 = nn.Sequential(
+#             nn.Linear(96+40*2, 40*3),
+#             nn.LeakyReLU(inplace=True),
+#             nn.Linear(40*3, 40*2),
+#         )
+
+#     def forward(self, hyper_prior, ch_ctx, to_dec=-1):
+#         # fea_q: (nonanchor_num, knn, fea_num)
+#         if to_dec == -1:
+#             ch_ctx0, ch_ctx1 = torch.split(ch_ctx, split_size_or_sections=[10*2, 40*2], dim=-1)
+#             # ch_ctx0, ch_ctx1 = torch.split(ch_ctx, split_size_or_sections=[5*2, 5*2], dim=-1)
+
+#             mean_d0, scale_d0 = torch.chunk(self.MLP_d0(torch.cat([hyper_prior, ch_ctx0], dim=-1)), chunks=2, dim=-1)
+#             mean_d1, scale_d1 = torch.chunk(self.MLP_d1(torch.cat([hyper_prior, ch_ctx1], dim=-1)), chunks=2, dim=-1)
+
+        
+#             means = torch.cat([mean_d0, mean_d1], dim=-1)
+#             scales = torch.cat([scale_d0, scale_d1], dim=-1)
+            
+#             return means, scales
+
+#         else:
+#             MLP = getattr(self, f"MLP_d{to_dec}")
+#             mean, scale = torch.chunk(MLP(torch.cat([hyper_prior, ch_ctx], dim=-1)), chunks=2, dim=-1)
+
+#             return mean, scale
+        
 class Param_Aggregation(nn.Module):
     def __init__(self):
         super().__init__()
@@ -1327,9 +1422,9 @@ class Param_Aggregation(nn.Module):
             nn.Linear(5*3, 5*2),
         )
         self.MLP_d2 = nn.Sequential(
-            nn.Linear(96+40*2, 40*3),
+            nn.Linear(96+50*2, 50*3),
             nn.LeakyReLU(inplace=True),
-            nn.Linear(40*3, 40*2),
+            nn.Linear(50*3, 50*2),
         )
         # self.MLP_d3 = nn.Sequential(
         #     nn.Linear(96+20*2, 20*3),
@@ -1340,7 +1435,7 @@ class Param_Aggregation(nn.Module):
     def forward(self, hyper_prior, ch_ctx, to_dec=-1):
         # fea_q: (nonanchor_num, knn, fea_num)
         if to_dec == -1:
-            ch_ctx0, ch_ctx1, ch_ctx2 = torch.split(ch_ctx, split_size_or_sections=[5*2, 5*2, 40*2], dim=-1)
+            ch_ctx0, ch_ctx1, ch_ctx2 = torch.split(ch_ctx, split_size_or_sections=[5*2, 5*2, 50*2], dim=-1)
             # ch_ctx0, ch_ctx1 = torch.split(ch_ctx, split_size_or_sections=[5*2, 5*2], dim=-1)
 
             mean_d0, scale_d0 = torch.chunk(self.MLP_d0(torch.cat([hyper_prior, ch_ctx0], dim=-1)), chunks=2, dim=-1)
@@ -1662,26 +1757,43 @@ class Feat_Q(nn.Module):
 
         return outputs
     
-
 class MLP_OPACITY(nn.Module):
     def __init__(self, base_feat_dim=10, bias_dim=4, n_offsets=10, input_dim=3+1+50):
         super().__init__()
         self.base_feat_dim = base_feat_dim
-        self.bias_opacity = bias_dim
+        self.bias_dim = bias_dim
         self.n_offsets = n_offsets
         self.input_dim = input_dim
 
-        self.base_opacity = nn.Sequential(
-            nn.Linear(3+1+base_feat_dim, base_feat_dim),
-            nn.ReLU(True),
-            nn.Linear(base_feat_dim, 1),
-        ).cuda() 
+        # self.base_opacity = nn.Sequential(
+        #     nn.Linear(3+1+base_feat_dim, base_feat_dim),
+        #     nn.ReLU(True),
+        #     nn.Linear(base_feat_dim, 1),
+        # ).cuda() 
         
+        # self.bias_opacity = nn.Sequential(
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+        #     nn.ReLU(True),
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=n_offsets, kernel_size=1, groups=n_offsets),
+        # ).cuda()
+
+        # self.base_opacity = nn.Sequential(
+        #     nn.Linear(3+1+base_feat_dim, base_feat_dim),
+        #     nn.ReLU(True),
+        #     nn.Linear(base_feat_dim, 1),
+        # ).cuda() 
+
+        # self.bias_opacity = nn.Sequential(
+        #     nn.Conv1d(in_channels=(3+1+base_feat_dim+bias_dim)*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+        #     nn.ReLU(True),
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=n_offsets, kernel_size=1, groups=n_offsets),
+        # ).cuda()
+
         self.bias_opacity = nn.Sequential(
-            nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+            nn.Linear(3+1+base_feat_dim+bias_dim, bias_dim*2),
             nn.ReLU(True),
-            nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=n_offsets, kernel_size=1, groups=n_offsets),
-        ).cuda()
+            nn.Linear(bias_dim*2, 1),
+        ).cuda() 
 
         # self.base_opacity = nn.Linear(3+1+base_feat_dim, 1).cuda() 
         
@@ -1713,8 +1825,9 @@ class MLP_OPACITY(nn.Module):
 
     def forward(self, input):
         
-        base_opacity = self.base_opacity(input[..., :3+1+self.base_feat_dim]).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*1)
-        bias_opacity = self.bias_opacity(input[..., 3+1+self.base_feat_dim:].unsqueeze(-1)).squeeze()
+        # base_opacity = self.base_opacity(input[..., :3+1+self.base_feat_dim]).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*1)
+        # bias_opacity = self.bias_opacity(input[..., 3+1+self.base_feat_dim:].unsqueeze(-1)).squeeze()
+        # bias_opacity = self.bias_opacity(input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)).view(-1, self.n_offsets*1)
 
         # opacity = self.opacity(input)
         # base_opacity = opacity[..., :1].unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*1)
@@ -1725,29 +1838,73 @@ class MLP_OPACITY(nn.Module):
 
         # return torch.tanh(base_opacity) + torch.tanh(bias_opacity)
     
-        return torch.tanh(base_opacity+bias_opacity)
+        # return torch.tanh(base_opacity+bias_opacity)
     
         # return torch.tanh(base_opacity)
 
+        # base_part = input[..., :3+1+self.base_feat_dim].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        # bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        # base_bias = torch.cat([base_part, bias_part], dim=-1).view(-1, (3+1+self.base_feat_dim+self.bias_dim)*self.n_offsets, 1)
+        # out = self.bias_opacity(base_bias).squeeze()
+        # return torch.tanh(out)
 
+        base_part = input[..., :3+1+self.base_feat_dim].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        base_bias = torch.cat([base_part, bias_part], dim=-1)
+        out = self.bias_opacity(base_bias)
+        return torch.tanh(out)
+    
+        # side_info = input[..., :3+1].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        # base_part = input[..., :3+1+self.base_feat_dim]
+        # bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        
+        # base_opacity = self.base_opacity(base_part).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*1)
+        # side_bias = torch.cat([side_info, bias_part], dim=-1).view(-1, (3+1+self.bias_dim)*self.n_offsets, 1)
+        # bias_opacity = self.bias_opacity(side_bias).squeeze()
+
+        # return torch.tanh(base_opacity+bias_opacity)
+
+        # base_opacity = self.base_opacity(base_feat).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*1)
+        # bias_opacity = self.bias_opacity(bias_feat.unsqueeze(-1)).squeeze()
+
+        # return torch.tanh(base_opacity+bias_opacity)
+    
 class MLP_COV(nn.Module):
     def __init__(self, base_feat_dim=10, bias_dim=4, n_offsets=10, input_dim=3+1+50):
         super().__init__()
         self.base_feat_dim = base_feat_dim
-        self.bias_opacity = bias_dim
+        self.bias_dim = bias_dim
         self.n_offsets = n_offsets
         self.input_dim = input_dim
 
-        self.base_cov = nn.Sequential(
-            nn.Linear(3+1+base_feat_dim, base_feat_dim),
-            nn.ReLU(True),
-            nn.Linear(base_feat_dim, 7),
-        ).cuda()
+        # self.base_cov = nn.Sequential(
+        #     nn.Linear(3+1+base_feat_dim, base_feat_dim),
+        #     nn.ReLU(True),
+        #     nn.Linear(base_feat_dim, 7),
+        # ).cuda()
         
+        # self.bias_cov = nn.Sequential(
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+        #     nn.ReLU(True),
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=7*n_offsets, kernel_size=1, groups=n_offsets),
+        # ).cuda()
+
+        # self.base_cov = nn.Sequential(
+        #     nn.Linear(3+1+base_feat_dim, base_feat_dim),
+        #     nn.ReLU(True),
+        #     nn.Linear(base_feat_dim, 7),
+        # ).cuda()
+
+        # self.bias_cov = nn.Sequential(
+        #     nn.Conv1d(in_channels=(3+1+base_feat_dim+bias_dim)*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+        #     nn.ReLU(True),
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=7*n_offsets, kernel_size=1, groups=n_offsets),
+        # ).cuda()
+
         self.bias_cov = nn.Sequential(
-            nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+            nn.Linear(3+1+base_feat_dim+bias_dim, bias_dim*2),
             nn.ReLU(True),
-            nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=7*n_offsets, kernel_size=1, groups=n_offsets),
+            nn.Linear(bias_dim*2, 7),
         ).cuda()
 
         # self.base_cov = nn.Linear(3+1+base_feat_dim, 7).cuda() 
@@ -1773,8 +1930,10 @@ class MLP_COV(nn.Module):
         # ).cuda()
 
     def forward(self, input):
-        base_cov = self.base_cov(input[..., :3+1+self.base_feat_dim]).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*7)
-        bias_cov = self.bias_cov(input[..., 3+1+self.base_feat_dim:].unsqueeze(-1)).squeeze()
+        # base_cov = self.base_cov(input[..., :3+1+self.base_feat_dim]).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*7)
+        # bias_cov = self.bias_cov(input[..., 3+1+self.base_feat_dim:].unsqueeze(-1)).squeeze()
+
+        # bias_cov = self.bias_cov(input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)).view(-1, self.n_offsets*7)
 
         # cov = self.cov(input)
         # base_cov = cov[..., :7].unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*7)
@@ -1783,28 +1942,86 @@ class MLP_COV(nn.Module):
         # base_cov = self.base_cov(input[..., :3+1+self.base_feat_dim]).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*7)
         # bias_cov = self.bias_cov(input[..., 3+1+self.base_feat_dim:])
 
-        return base_cov+bias_cov
+        # return base_cov+bias_cov
     
         # return base_cov
+
+        # base_part = input[..., :3+1+self.base_feat_dim].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        # bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        # base_bias = torch.cat([base_part, bias_part], dim=-1).view(-1, (3+1+self.base_feat_dim+self.bias_dim)*self.n_offsets, 1)
+        # out = self.bias_cov(base_bias).squeeze()
+        # return out
+
+
+        base_part = input[..., :3+1+self.base_feat_dim].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        base_bias = torch.cat([base_part, bias_part], dim=-1)
+        out = self.bias_cov(base_bias)
+        return out
     
+        # side_info = input[..., :3+1].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        # base_part = input[..., :3+1+self.base_feat_dim]
+        # bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        
+        # base_cov = self.base_cov(base_part).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*7)
+        # side_bias = torch.cat([side_info, bias_part], dim=-1).view(-1, (3+1+self.bias_dim)*self.n_offsets, 1)
+        # bias_cov = self.bias_cov(side_bias).squeeze()
+
+        # return base_cov+bias_cov
+
+        # base_cov = self.base_cov(base_feat).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*7)
+        # bias_cov = self.bias_cov(bias_feat.unsqueeze(-1)).squeeze()
+        # return base_cov+bias_cov
+
+        # base_cov = self.base_cov(base_feat).unsqueeze(1).repeat(1, self.n_offsets, 1)
+        # bias_cov = self.bias_cov(bias_feat.unsqueeze(-1)).squeeze().view(-1, self.n_offsets, 7)
+
+        # # scale = torch.sigmoid(bias_cov[..., :3])*torch.exp(base_cov[..., :3])
+        # scale = torch.exp(bias_cov[..., :3])*torch.sigmoid(base_cov[..., :3])
+        # cov = bias_cov[..., 3:] + base_cov[..., 3:]
+
+        # output = torch.cat([scale, cov], dim=-1).view(-1, self.n_offsets*7)
+
+        # return output
+    
+
 class MLP_COLOR(nn.Module):
     def __init__(self, base_feat_dim=10, bias_dim=4, n_offsets=10, input_dim=3+1+50):
         super().__init__()
         self.base_feat_dim = base_feat_dim
-        self.bias_opacity = bias_dim
+        self.bias_dim = bias_dim
         self.n_offsets = n_offsets
         self.input_dim = input_dim
 
-        self.base_color = nn.Sequential(
-            nn.Linear(3+1+base_feat_dim, base_feat_dim),
-            nn.ReLU(True),
-            nn.Linear(base_feat_dim, 3)
-        ).cuda()
+        # self.base_color = nn.Sequential(
+        #     nn.Linear(3+1+base_feat_dim, base_feat_dim),
+        #     nn.ReLU(True),
+        #     nn.Linear(base_feat_dim, 3)
+        # ).cuda()
+
+        # self.bias_color = nn.Sequential(
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+        #     nn.ReLU(True),
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=3*n_offsets, kernel_size=1, groups=n_offsets),
+        # ).cuda()
+
+        # self.base_color = nn.Sequential(
+        #     nn.Linear(3+1+base_feat_dim, base_feat_dim),
+        #     nn.ReLU(True),
+        #     nn.Linear(base_feat_dim, 3)
+        # ).cuda()
+
+        # self.bias_color = nn.Sequential(
+        #     nn.Conv1d(in_channels=(3+1+base_feat_dim+bias_dim)*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+        #     nn.ReLU(True),
+        #     nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=3*n_offsets, kernel_size=1, groups=n_offsets),
+        # ).cuda()
+
 
         self.bias_color = nn.Sequential(
-            nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=bias_dim*n_offsets, kernel_size=1, groups=n_offsets),
+            nn.Linear(3+1+base_feat_dim+bias_dim, bias_dim*2),
             nn.ReLU(True),
-            nn.Conv1d(in_channels=bias_dim*n_offsets, out_channels=3*n_offsets, kernel_size=1, groups=n_offsets),
+            nn.Linear(bias_dim*2, 3)
         ).cuda()
 
         # self.base_color = nn.Linear(3+1+base_feat_dim, 3).cuda() 
@@ -1830,8 +2047,10 @@ class MLP_COLOR(nn.Module):
         # ).cuda()
 
     def forward(self, input):
-        base_color = self.base_color(input[..., :3+1+self.base_feat_dim]).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*3)
-        bias_color = self.bias_color(input[..., 3+1+self.base_feat_dim:].unsqueeze(-1)).squeeze()
+        # base_color = self.base_color(input[..., :3+1+self.base_feat_dim]).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*3)
+        # bias_color = self.bias_color(input[..., 3+1+self.base_feat_dim:].unsqueeze(-1)).squeeze()
+        # bias_color = self.bias_color(input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)).view(-1, self.n_offsets*3)
+
 
         # color = self.color(input)
         # base_color = color[..., :3].unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*3)
@@ -1843,9 +2062,36 @@ class MLP_COLOR(nn.Module):
 
         # return torch.sigmoid(base_color)+torch.sigmoid(bias_color)
     
-        return torch.sigmoid(base_color+bias_color)
+        # return torch.sigmoid(base_color+bias_color)
 
         # return torch.sigmoid(base_color)
+
+        # base_part = input[..., :3+1+self.base_feat_dim].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        # bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        # base_bias = torch.cat([base_part, bias_part], dim=-1).view(-1, (3+1+self.base_feat_dim+self.bias_dim)*self.n_offsets, 1)
+        # out = self.bias_color(base_bias).squeeze()
+        # return torch.sigmoid(out)
+
+        base_part = input[..., :3+1+self.base_feat_dim].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        base_bias = torch.cat([base_part, bias_part], dim=-1)
+        out = self.bias_color(base_bias)
+        return torch.sigmoid(out)
+    
+        # side_info = input[..., :3+1].unsqueeze(1).repeat(1, self.n_offsets, 1)
+        # base_part = input[..., :3+1+self.base_feat_dim]
+        # bias_part = input[..., 3+1+self.base_feat_dim:].view(-1, self.n_offsets, self.bias_dim)
+        
+        # base_color = self.base_color(base_part).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*3)
+        # side_bias = torch.cat([side_info, bias_part], dim=-1).view(-1, (3+1+self.bias_dim)*self.n_offsets, 1)
+        # bias_color = self.bias_color(side_bias).squeeze()
+
+        # return torch.sigmoid(base_color+bias_color)
+
+        # base_color = self.base_color(base_feat).unsqueeze(1).repeat(1, self.n_offsets, 1).view(-1, self.n_offsets*3)
+        # bias_color = self.bias_color(bias_feat.unsqueeze(-1)).squeeze()
+
+        # return torch.sigmoid(base_color+bias_color)
 
 class GaussianModel(nn.Module): 
 
@@ -1892,7 +2138,7 @@ class GaussianModel(nn.Module):
               log2_hashmap_size_2D, resolutions_list_2D,
               ste_binary, ste_multistep, add_noise)
 
-        self.feat_dim = feat_dim
+        
         self.n_offsets = n_offsets
         self.voxel_size = voxel_size
         self.update_depth = update_depth
@@ -1958,7 +2204,7 @@ class GaussianModel(nn.Module):
 
 
         if self.use_2D:
-            self.encoding_xyz = mix_3D2D_encoding(
+            self.encoding_xyz_base = mix_3D2D_encoding(
                 n_features=self.n_features_per_level,
                 resolutions_list=self.resolutions_list,
                 log2_hashmap_size=self.log2_hashmap_size,
@@ -1970,7 +2216,7 @@ class GaussianModel(nn.Module):
                 Q=self.Q,
             ).cuda()
         else:
-            self.encoding_xyz = GridEncoder(
+            self.encoding_xyz_base = GridEncoder(
                 num_dim=3,
                 n_features=self.n_features_per_level,
                 resolutions_list=self.resolutions_list,
@@ -1983,12 +2229,12 @@ class GaussianModel(nn.Module):
 
         # self.encoding_xyz_ac = None
         encoding_params_num = 0
-        for n, p in self.encoding_xyz.named_parameters():
+        for n, p in self.encoding_xyz_base.named_parameters():
             encoding_params_num += p.numel()
         encoding_MB = encoding_params_num / 8 / 1024 / 1024
         if not self.ste_binary: encoding_MB *= 32
         print(f'encoding_param_num={encoding_params_num}, size={encoding_MB}MB.')
-        print("encoding xyz output dim:", self.encoding_xyz.output_dim)
+        print("encoding xyz output dim:", self.encoding_xyz_base.output_dim)
 
         if self.use_feat_bank:
             self.mlp_feature_bank = nn.Sequential(
@@ -2025,19 +2271,24 @@ class GaussianModel(nn.Module):
         self.level_num = 2
         self.knn_num = 2
         # self.dims = [5, 10, 15, 20] 
-        self.dims = [5, 5, 40] 
+        self.dims = [5, 5, 50] 
         self.base_feat_dim = 10
-        self.bias_dim = 4
+        self.bias_dim = 5
         self.scaling_dim = 6
         self.a_hat = None
         self.c_hat = None
         self.scale_hat = None
+        self.base_feat = None
+        self.feat_dim = self.base_feat_dim + self.n_offsets*self.bias_dim
+        # self.feat_dim = self.n_offsets*self.bias_dim
+        # self.feat_dim = 50
 
         self.mlp_opacity = MLP_OPACITY(base_feat_dim=self.base_feat_dim, bias_dim=self.bias_dim, n_offsets=self.n_offsets, input_dim=3+1+self.feat_dim).cuda()
         self.mlp_cov = MLP_COV(base_feat_dim=self.base_feat_dim, bias_dim=self.bias_dim, n_offsets=self.n_offsets, input_dim=3+1+self.feat_dim).cuda()
         self.mlp_color = MLP_COLOR(base_feat_dim=self.base_feat_dim, bias_dim=self.bias_dim, n_offsets=self.n_offsets, input_dim=3+1+self.feat_dim).cuda()
 
-
+        # self.vq_base_feat = ResidualVQ(dim = self.base_feat_dim, codebook_size = 128, num_quantizers = 8, commitment_weight = 0., kmeans_init = True, kmeans_iters = 1, ema_update = False, learnable_codebook=True, in_place_codebook_optimizer=lambda *args, **kwargs: torch.optim.Adam(*args, **kwargs, lr=0.0001)).cuda()
+        # self.vq_scale = ResidualVQ(dim = 6, codebook_size = 64, num_quantizers = 6, commitment_weight = 0., kmeans_init = True, kmeans_iters = 1, ema_update = False, learnable_codebook=True, in_place_codebook_optimizer=lambda *args, **kwargs: torch.optim.Adam(*args, **kwargs, lr=0.0001)).cuda()
 
         self.entropy_gaussian = Entropy_gaussian(Q=1).cuda()
         self.EG_mix_prob_2 = Entropy_gaussian_mix_prob_2(Q=1).cuda()
@@ -2055,14 +2306,14 @@ class GaussianModel(nn.Module):
         else:
             params.append(self.encoding_xyz.params)
 
-        # if self.encoding_xyz_ac is not None:
-        #     if self.ac_sp_use2D:
-        #         params.append(self.encoding_xyz_ac.encoding_xyz.params)
-        #         params.append(self.encoding_xyz_ac.encoding_xy.params)
-        #         params.append(self.encoding_xyz_ac.encoding_xz.params)
-        #         params.append(self.encoding_xyz_ac.encoding_yz.params)
-        #     else:
-        #         params.append(self.encoding_xyz_ac.params)
+
+        if self.use_2D:
+            params.append(self.encoding_xyz_base.encoding_xyz.params)
+            params.append(self.encoding_xyz_base.encoding_xy.params)
+            params.append(self.encoding_xyz_base.encoding_xz.params)
+            params.append(self.encoding_xyz_base.encoding_yz.params)
+        else:
+            params.append(self.encoding_xyz_base.params)
 
         params = torch.cat(params, dim=0)
         if self.ste_binary:
@@ -2081,14 +2332,15 @@ class GaussianModel(nn.Module):
         self.mlp_cov.eval()
         self.mlp_color.eval()
         self.encoding_xyz.eval()
+        self.encoding_xyz_base.eval()
         self.mlp_grid.eval()
-        self.mlp_deform.eval()
+        # self.mlp_deform.eval()
         # self.mlp_spatial.eval() 
         self.mlp_param_aggregation.eval()
         # self.encoding_xyz_ac.eval()
         # self.mlp_ac_sp.eval()
         # self.mlp_VM.eval()
-        self.mlp_feat_Q.eval()
+        # self.mlp_feat_Q.eval()
         if self.use_feat_bank:
             self.mlp_feature_bank.eval()
 
@@ -2097,14 +2349,15 @@ class GaussianModel(nn.Module):
         self.mlp_cov.train()
         self.mlp_color.train()
         self.encoding_xyz.train()
+        self.encoding_xyz_base.train()
         self.mlp_grid.train()
-        self.mlp_deform.train()
+        # self.mlp_deform.train()
         # self.mlp_spatial.train()
         self.mlp_param_aggregation.train()
         # self.encoding_xyz_ac.eval()
         # self.mlp_ac_sp.train()
         # self.mlp_VM.train()
-        self.mlp_feat_Q.train()
+        # self.mlp_feat_Q.train()
         if self.use_feat_bank:
             self.mlp_feature_bank.train()
 
@@ -2137,6 +2390,33 @@ class GaussianModel(nn.Module):
         self.training_setup(training_args)
         self.denom = denom
         self.optimizer.load_state_dict(opt_dict)
+
+    def get_feat(self, step):
+        feat = self._anchor_feat
+        if step > 28_000:
+            new_feat = torch.zeros_like(feat)
+            valid_mask = self.get_mask_anchor.to(torch.bool)[:, 0]
+            invalid_mask = ~valid_mask
+            valid_base_feat = feat[valid_mask][:, :self.base_feat_dim]
+            valid_bias_feat = feat[valid_mask][:, self.base_feat_dim:]
+            codebook_base_feat = self.vq_base_feat(valid_base_feat.unsqueeze(0))[0].squeeze()
+            if step%200==0:
+                N = valid_base_feat.shape[0] 
+                idx = torch.randperm(N, device='cuda')[:20]
+                code_sample = codebook_base_feat[idx]
+                valid_sample = valid_base_feat[idx]
+                print('code_sample:', code_sample)
+                print('valid_sample:', valid_sample)
+
+            valid_feat = torch.cat([codebook_base_feat, valid_bias_feat], dim=1)
+            new_feat[valid_mask] = valid_feat
+            new_feat[invalid_mask] = feat[invalid_mask]
+            return new_feat
+        elif self.decoded_version==True:
+            None
+        else:
+            return feat
+            
 
     @property
     def get_scaling(self):
@@ -2241,7 +2521,17 @@ class GaussianModel(nn.Module):
 
         features = self.encoding_xyz(x)  # [N, 4*12]
         return features
+    
+    def calc_interp_feat_base(self, x):
+        # x: [N, 3]
+        assert len(x.shape) == 2 and x.shape[1] == 3
+        assert torch.abs(self.x_bound_min - torch.zeros(size=[1, 3], device='cuda')).mean() > 0
+        x = (x - self.x_bound_min) / (self.x_bound_max - self.x_bound_min)  # to [0, 1]
 
+
+        features = self.encoding_xyz_base(x)  # [N, 4*12]
+        return features
+    
     @property
     def set_anchor(self, new_anchor):
         assert self._anchor.shape == new_anchor.shape
@@ -2334,6 +2624,8 @@ class GaussianModel(nn.Module):
 
                 {'params': [self.feat_mask], 'lr': training_args.mask_lr_init * self.spatial_lr_scale, "name": "feat_mask"},
 
+                {'params': self.encoding_xyz_base.parameters(), 'lr': self.training_args.encoding_xyz_lr_init, "name": "encoding_xyz_base"},
+
                 # {'params': self.encoding_xyz.parameters(), 'lr': self.training_args.encoding_xyz_lr_init, "name": "encoding_xyz"},
                 # {'params': self.mlp_grid.parameters(), 'lr': self.training_args.mlp_grid_lr_init, "name": "mlp_grid"},
 
@@ -2357,6 +2649,8 @@ class GaussianModel(nn.Module):
                 {'params': self.mlp_color.parameters(), 'lr': training_args.mlp_color_lr_init, "name": "mlp_color"},
 
                 {'params': [self.feat_mask], 'lr': training_args.mask_lr_init * self.spatial_lr_scale, "name": "feat_mask"},
+
+                {'params': self.encoding_xyz_base.parameters(), 'lr': self.training_args.encoding_xyz_lr_init, "name": "encoding_xyz_base"},
 
                 # {'params': self.encoding_xyz.parameters(), 'lr': self.training_args.encoding_xyz_lr_init, "name": "encoding_xyz"},
                 # {'params': self.mlp_grid.parameters(), 'lr': self.training_args.mlp_grid_lr_init, "name": "mlp_grid"},
@@ -2409,6 +2703,14 @@ class GaussianModel(nn.Module):
                                                     max_steps=training_args.encoding_xyz_lr_max_steps,
                                                              step_sub=0 if self.ste_binary else 10000,
                                                              )
+
+        self.encoding_xyz_base_scheduler_args = get_expon_lr_func(lr_init=training_args.encoding_xyz_lr_init,
+                                                    lr_final=training_args.encoding_xyz_lr_final,
+                                                    lr_delay_mult=training_args.encoding_xyz_lr_delay_mult,
+                                                    max_steps=training_args.encoding_xyz_lr_max_steps,
+                                                             step_sub=0 if self.ste_binary else 10000,
+                                                             )
+        
         self.mlp_grid_scheduler_args = get_expon_lr_func(lr_init=training_args.mlp_grid_lr_init,
                                                     lr_final=training_args.mlp_grid_lr_final,
                                                     lr_delay_mult=training_args.mlp_grid_lr_delay_mult,
@@ -2511,9 +2813,7 @@ class GaussianModel(nn.Module):
             if param_group["name"] == "mlp_spatial":
                 lr = self.mlp_spatial_scheduler_args(iteration)
                 param_group['lr'] = lr
-            # if param_group["name"] == "encoding_xyz_ac":
-            #     lr = self.encoding_xyz_ac_scheduler_args(iteration)
-            #     param_group['lr'] = lr
+
             if param_group["name"] == "mlp_ac_sp":
                 lr = self.mlp_ac_sp_scheduler_args(iteration)
                 param_group['lr'] = lr 
@@ -2546,6 +2846,10 @@ class GaussianModel(nn.Module):
                 lr = self.mlp_grid_scheduler_args(iteration)
                 param_group['lr'] = lr
 
+            if param_group["name"] == "encoding_xyz_base":
+                lr = self.encoding_xyz_base_scheduler_args(iteration)
+                param_group['lr'] = lr
+
 
         # if iteration>10_000:
         #     for param_group in self.optimizer_triplane.param_groups:
@@ -2571,7 +2875,6 @@ class GaussianModel(nn.Module):
         #         if param_group["name"] == "mlp_grid":
         #             lr = self.mlp_grid_scheduler_args(iteration)
         #             param_group['lr'] = lr
-
 
     def construct_list_of_attributes(self):
         l = ['x', 'y', 'z', 'nx', 'ny', 'nz']
@@ -4131,29 +4434,29 @@ class GaussianModel(nn.Module):
             # offset_denom = self.offset_denom.view(-1, self.n_offsets)
             # self.offset_denom = offset_denom[valid_mask].view(-1, 1)
 
-    def spatial_efficiency(self, anchor_coords, nonanchor_coords):
+    # def spatial_efficiency(self, anchor_coords, nonanchor_coords):
 
-        anchor_num = anchor_coords.shape[0]
-        nonanchor_num = nonanchor_coords.shape[0]
-        all_num = anchor_num+nonanchor_num
-        all_coords = torch.cat([anchor_coords, nonanchor_coords], dim=0).cuda()
-        batch = torch.zeros(all_num, 1).cuda().int()
-        all_coords = torch.cat([batch, all_coords], dim=1)
-        all_fea = torch.ones((all_coords.shape[0], 1), dtype=torch.float32)
-        all_fea[anchor_num:, :] = 0
+    #     anchor_num = anchor_coords.shape[0]
+    #     nonanchor_num = nonanchor_coords.shape[0]
+    #     all_num = anchor_num+nonanchor_num
+    #     all_coords = torch.cat([anchor_coords, nonanchor_coords], dim=0).cuda()
+    #     batch = torch.zeros(all_num, 1).cuda().int()
+    #     all_coords = torch.cat([batch, all_coords], dim=1)
+    #     all_fea = torch.ones((all_coords.shape[0], 1), dtype=torch.float32)
+    #     all_fea[anchor_num:, :] = 0
 
-        kernel_size = 25
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        all_sparse = ME.SparseTensor(features=all_fea, coordinates=all_coords, device=device)
-        conv = ME.MinkowskiConvolution(1, 1, kernel_size=kernel_size, stride=1, bias=False, dimension=3).cuda()
-        conv.kernel.data.fill_(1)
-        output = conv(all_sparse)
+    #     kernel_size = 25
+    #     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    #     all_sparse = ME.SparseTensor(features=all_fea, coordinates=all_coords, device=device)
+    #     conv = ME.MinkowskiConvolution(1, 1, kernel_size=kernel_size, stride=1, bias=False, dimension=3).cuda()
+    #     conv.kernel.data.fill_(1)
+    #     output = conv(all_sparse)
 
 
-        anchor_per_nonanchor =  output.F[anchor_num:, :]
-        average_per_kernel = torch.sum(anchor_per_nonanchor)/nonanchor_num
+    #     anchor_per_nonanchor =  output.F[anchor_num:, :]
+    #     average_per_kernel = torch.sum(anchor_per_nonanchor)/nonanchor_num
 
-        return anchor_per_nonanchor, average_per_kernel
+    #     return anchor_per_nonanchor, average_per_kernel
     def apply_pca_transformation(self):
         """
         Applies PCA transformation to the input data x using PyTorch.
@@ -4304,7 +4607,12 @@ class GaussianModel(nn.Module):
         interleaved  = torch.stack([torch.sin(frequencies * z), torch.cos(frequencies * z)], dim=-1).flatten(start_dim=-2)  #(N, 2L)
 
         return self.mlp_VM(torch.cat(output + [interleaved], dim=-1))
-        
+    
+    def vq_config(self):
+        self.vq_size = 32
+        self.vq_num = 3
+        self.vq_base_feat = ResidualVQ(dim = self.base_feat_dim, codebook_size = self.vq_size, num_quantizers = self.vq_num, commitment_weight = 0., kmeans_init = True, kmeans_iters = 1, ema_update = False, learnable_codebook=True, in_place_codebook_optimizer=lambda *args, **kwargs: torch.optim.Adam(*args, **kwargs, lr=0.0001)).cuda()
+
     def sp_config(self):
 
         # if self.ac_sp_use2D:
@@ -4354,26 +4662,29 @@ class GaussianModel(nn.Module):
         
         # feat_sp_l = [{'params': self.mlp_spatial.parameters(), 'lr': self.training_args.mlp_spatial_lr_init, "name": "mlp_spatial"}]
         # self.optimizer_feat_sp = torch.optim.Adam(feat_sp_l, lr=0.0, eps=1e-15)
-    def ch_config(self):
+    def ch_config(self, training=True):
         if not self.is_synthetic_nerf:
             # self.mlp_deform = Channel_CTX(num_groups=self.level_num, dims=self.dims).cuda()
             self.mlp_deform = Channel_CTX().cuda()
         else:
             print('find synthetic nerf, use Channel_CTX_fea_tiny')
             self.mlp_deform = Channel_CTX_fea_tiny().cuda()
-        ch_params = {'params': self.mlp_deform.parameters(), 'lr': self.training_args.mlp_deform_lr_init, "name": "mlp_deform"}
-        self.optimizer.add_param_group(ch_params)
 
-    def param_config(self):
+        if training:
+            ch_params = {'params': self.mlp_deform.parameters(), 'lr': self.training_args.mlp_deform_lr_init, "name": "mlp_deform"}
+            self.optimizer.add_param_group(ch_params)
+
+    def param_config(self, training=True):
         # self.mlp_param_aggregation = Param_Aggregation(num_groups=self.level_num, dims=self.dims).cuda()
         self.mlp_param_aggregation = Param_Aggregation().cuda()
 
-        param_params = {'params': self.mlp_param_aggregation.parameters(), 'lr': self.training_args.mlp_param_lr_init, "name": "mlp_param"}
-        self.optimizer.add_param_group(param_params)
+        if training:
+            param_params = {'params': self.mlp_param_aggregation.parameters(), 'lr': self.training_args.mlp_param_lr_init, "name": "mlp_param"}
+            self.optimizer.add_param_group(param_params)
 
     def feat_q_config(self):
         # self.mlp_feat_Q = nn.Linear(16*3*2, 1).cuda()
-        self.mlp_feat_Q = nn.Linear(self.encoding_xyz.output_dim, 3).cuda()
+        self.mlp_feat_Q = nn.Linear(self.encoding_xyz.output_dim, 1).cuda()
         # self.mlp_feat_Q = nn.Sequential(
         #     nn.Linear(3, 100),
         #     nn.ReLU(True),
@@ -4415,20 +4726,44 @@ class GaussianModel(nn.Module):
         self.optimizer.add_param_group(feat_mask_params)
 
 
-    def encoding_xyz_config(self):
+    def encoding_xyz_config(self, training=True):
+        if self.use_2D:
+            self.encoding_xyz = mix_3D2D_encoding(
+                n_features=self.n_features_per_level,
+                resolutions_list=self.resolutions_list,
+                log2_hashmap_size=self.log2_hashmap_size,
+                resolutions_list_2D=self.resolutions_list_2D,
+                log2_hashmap_size_2D=self.log2_hashmap_size_2D,
+                ste_binary=self.ste_binary,
+                ste_multistep=self.ste_multistep,
+                add_noise=self.add_noise,
+                Q=self.Q,
+            ).cuda()
+        else:
+            self.encoding_xyz = GridEncoder(
+                num_dim=3,
+                n_features=self.n_features_per_level,
+                resolutions_list=self.resolutions_list,
+                log2_hashmap_size=self.log2_hashmap_size,
+                ste_binary=self.ste_binary,
+                ste_multistep=self.ste_multistep,
+                add_noise=self.add_noise,
+                Q=self.Q,
+            ).cuda()
 
         self.mlp_grid = nn.Sequential(
             nn.Linear(self.encoding_xyz.output_dim, self.feat_dim*2),
             nn.ReLU(True),
-            nn.Linear(self.feat_dim*2, (3*self.n_offsets)*2),
+            nn.Linear(self.feat_dim*2, (3*self.n_offsets)*2+2),
         ).cuda()
 
         # self.mlp_grid = nn.Linear(self.encoding_xyz.output_dim, self.feat_dim*2).cuda()
 
-        encoding_xyz_params = {'params': self.encoding_xyz.parameters(), 'lr': self.training_args.encoding_xyz_lr_init, "name": "encoding_xyz"}
-        mlp_grid_params = {'params': self.mlp_grid.parameters(), 'lr': self.training_args.mlp_grid_lr_init, "name": "mlp_grid"}
-        self.optimizer.add_param_group(encoding_xyz_params)
-        self.optimizer.add_param_group(mlp_grid_params)
+        if training:
+            encoding_xyz_params = {'params': self.encoding_xyz.parameters(), 'lr': self.training_args.encoding_xyz_lr_init, "name": "encoding_xyz"}
+            mlp_grid_params = {'params': self.mlp_grid.parameters(), 'lr': self.training_args.mlp_grid_lr_init, "name": "mlp_grid"}
+            self.optimizer.add_param_group(encoding_xyz_params)
+            self.optimizer.add_param_group(mlp_grid_params)
 
         # feat_hyper_l = [
         #     {'params': self.encoding_xyz.parameters(), 'lr': self.training_args.encoding_xyz_lr_init, "name": "encoding_xyz"},
@@ -4626,7 +4961,7 @@ class GaussianModel(nn.Module):
 
             # for self.update_depth=3, self.update_hierachy_factor=4: 4**0, 4**1, 4**2
             size_factor = self.update_init_factor // (self.update_hierachy_factor**i)
-            size_factor = size_factor+1 if size_factor%2==0 else size_factor
+            # size_factor = size_factor+1 if size_factor%2==0 else size_factor
 
             cur_size = self.voxel_size*size_factor
 
@@ -4768,9 +5103,11 @@ class GaussianModel(nn.Module):
                 'mlp_feature_bank': self.mlp_feature_bank.state_dict(),
                 'cov_mlp': self.mlp_cov.state_dict(),
                 'color_mlp': self.mlp_color.state_dict(),
-                # 'encoding_xyz': self.encoding_xyz.state_dict(),
-                # 'grid_mlp': self.mlp_grid.state_dict(),
+                'encoding_xyz': self.encoding_xyz.state_dict(),
+                'encoding_xyz_base': self.encoding_xyz_base.state_dict(),
+                'grid_mlp': self.mlp_grid.state_dict(),
                 # 'deform_mlp': self.mlp_deform.state_dict(),
+                'param_mlp': self.mlp_param_aggregation.state_dict(),
                 # 'spatial_mlp': self.mlp_spatial.state_dict(),
             }, path)
         else:
@@ -4778,9 +5115,11 @@ class GaussianModel(nn.Module):
                 'opacity_mlp': self.mlp_opacity.state_dict(),
                 'cov_mlp': self.mlp_cov.state_dict(),
                 'color_mlp': self.mlp_color.state_dict(),
-                # 'encoding_xyz': self.encoding_xyz.state_dict(),
-                # 'grid_mlp': self.mlp_grid.state_dict(),
+                'encoding_xyz': self.encoding_xyz.state_dict(),
+                'encoding_xyz_base': self.encoding_xyz_base.state_dict(),
+                'grid_mlp': self.mlp_grid.state_dict(),
                 # 'deform_mlp': self.mlp_deform.state_dict(),
+                'param_mlp': self.mlp_param_aggregation.state_dict(),
                 # 'spatial_mlp': self.mlp_spatial.state_dict(),
             }, path)
 
@@ -4792,9 +5131,19 @@ class GaussianModel(nn.Module):
         self.mlp_color.load_state_dict(checkpoint['color_mlp'])
         if self.use_feat_bank:
             self.mlp_feature_bank.load_state_dict(checkpoint['mlp_feature_bank'])
-        # self.encoding_xyz.load_state_dict(checkpoint['encoding_xyz'])
-        # self.mlp_grid.load_state_dict(checkpoint['grid_mlp'])
+
+        self.encoding_xyz_base.load_state_dict(checkpoint['encoding_xyz_base'])
+
+        self.encoding_xyz_config(training=False)  # encoding_xyz and mlp_grid
+        # self.ch_config(training=False)
+        self.param_config(training=False)
+        # self.sp_config()
+
+        self.encoding_xyz.load_state_dict(checkpoint['encoding_xyz'])
+        self.mlp_grid.load_state_dict(checkpoint['grid_mlp'])
         # self.mlp_deform.load_state_dict(checkpoint['deform_mlp'])
+        self.mlp_param_aggregation.load_state_dict(checkpoint['param_mlp'])
+
         # self.mlp_spatial.load_state_dict(checkpoint['spatial_mlp'])
 
     def contract_to_unisphere(self,
@@ -4836,10 +5185,32 @@ class GaussianModel(nn.Module):
         total_bits = 0
         for num, freq in num_freq.items():
             total_bits += freq * sym_bit_dict[num]
-        total_mb = total_bits/8/(1024**2)
         
-        return total_bits, total_mb, codec.encode(input_code_list), codec.get_code_table()
+        return total_bits, codec.encode(input_code_list), codec.get_code_table()
+    
+    def huffman_decode(self, encoded_data, code_table, shape):
+        """
+        解码 Huffman 编码结果，恢复为原始张量形状
 
+        参数:
+            encoded_data : 编码后的字节序列（codec.encode 的输出）
+            code_table   : 对应的 Huffman 码表（codec.get_code_table 的输出）
+            shape        : 原始张量形状 (tuple)
+
+        返回:
+            torch.Tensor  — 解码得到的张量，与原始 param 形状一致
+        """
+        # 由码表重建 Huffman 编码器
+        codec = HuffmanCodec.from_code_table(code_table)
+        
+        # 解码为原始的符号列表
+        decoded_list = codec.decode(encoded_data)
+        
+        # 转换为张量
+        decoded_tensor = torch.tensor(decoded_list, dtype=torch.long, device='cuda').view(shape)
+        
+        return decoded_tensor
+    
     def estimate_ggd_params(self, x):
         """
         x: 1D torch/numpy array (mean ~ 0)
@@ -4922,31 +5293,70 @@ class GaussianModel(nn.Module):
         return alpha_hat.item(), beta_hat.item()
 
 
-    def estimate_ggd_params_fast_torch_nd(self, x):
+    def estimate_ggd_params_fast_torch_nd(self, x, threshold=1):
         """
         x: (N, D) torch.Tensor (每列为一维数据, 均值≈0)
         返回:
             alpha_hat: (D,) torch.Tensor
             beta_hat:  (D,) torch.Tensor
         """
+        # with torch.no_grad():
+        #     device = x.device
+
+        #     # 计算每个维度的均值与能量
+        #     mean_abs = torch.mean(torch.abs(x), dim=0)            # (D,)
+        #     sigma = torch.sqrt(torch.mean(x**2, dim=0))           # (D,)
+        #     R_data = mean_abs / sigma                             # (D,)
+
+        #     beta_hat = self.lookup_beta(R_data)                   # (D,)
+
+        #     # 计算每个维度的 alpha
+        #     beta_np = beta_hat.cpu().numpy()
+        #     gamma_ratio = gamma(1.0 / beta_np) / gamma(3.0 / beta_np)
+        #     gamma_ratio = torch.tensor(gamma_ratio, dtype=torch.float32).cuda()    # (D, )
+        #     alpha_hat = sigma * torch.sqrt(gamma_ratio)           # (D,)
+
+        #     return alpha_hat.unsqueeze(0).detach(), beta_hat.unsqueeze(0).detach()    # (1, D)
         with torch.no_grad():
             device = x.device
+            N, D = x.shape
 
-            # 计算每个维度的均值与能量
-            mean_abs = torch.mean(torch.abs(x), dim=0)            # (D,)
-            sigma = torch.sqrt(torch.mean(x**2, dim=0))           # (D,)
-            R_data = mean_abs / sigma                             # (D,)
+            mean_abs = torch.zeros(D, device=device)
+            sigma = torch.zeros(D, device=device)
 
-            beta_hat = self.lookup_beta(R_data)                   # (D,)
+            for d in range(D):
+                # 取出该维
+                xd = x[:, d]
 
-            # 计算每个维度的 alpha
+                # 筛选小于阈值的样本
+                mask = (xd > 0) & (xd < threshold)
+                xd_sel = xd[mask]
+                xd_sel = xd_sel-0.001
+
+                if xd_sel.numel() == 0:
+                    # 如果没有样本，设默认值防止 NaN
+                    mean_abs[d] = 0.0
+                    sigma[d] = 1.0
+                else:
+                    mean_abs[d] = torch.mean(torch.abs(xd_sel))
+                    sigma[d] = torch.sqrt(torch.mean(xd_sel**2))
+
+            # 计算 R_data
+            R_data = mean_abs / sigma
+
+            # 查表得到 beta_hat
+            beta_hat = self.lookup_beta(R_data)  # (D,)
+
+            # 计算 alpha_hat
             beta_np = beta_hat.cpu().numpy()
             gamma_ratio = gamma(1.0 / beta_np) / gamma(3.0 / beta_np)
-            gamma_ratio = torch.tensor(gamma_ratio, dtype=torch.float32).cuda()    # (D, )
-            alpha_hat = sigma * torch.sqrt(gamma_ratio)           # (D,)
+            gamma_ratio = torch.tensor(gamma_ratio, dtype=torch.float32, device=device)
 
-            return alpha_hat.unsqueeze(0).detach(), beta_hat.unsqueeze(0).detach()    # (1, D)
+            alpha_hat = sigma * torch.sqrt(gamma_ratio)
 
+            return alpha_hat.unsqueeze(0).detach(), beta_hat.unsqueeze(0).detach()
+        
+        
     def estimate_gamma_params(self, x):
         """
         x: 1D torch/numpy array (>=0)
@@ -4971,7 +5381,7 @@ class GaussianModel(nn.Module):
         return k_hat.item(), theta_hat.item()  # 转为标量
 
 
-    def estimate_gamma_params_torch_nd(self, x):
+    def estimate_gamma_params_torch_nd(self, x, thresholds=1):
         """
         对 NxD 的张量，每个维度（列）分别估计伽马分布参数 (k, theta)
         
@@ -4982,21 +5392,54 @@ class GaussianModel(nn.Module):
             k_hat: torch.Tensor, shape (D,)
             theta_hat: torch.Tensor, shape (D,)
         """
-        # 沿行方向（即每个维度）计算均值和方差
-        mu = torch.mean(x, dim=0, keepdim=True)                      # (1, D)
-        sigma2 = torch.var(x, dim=0, unbiased=False, keepdim=True)   # (1, D)
+        # # 沿行方向（即每个维度）计算均值和方差
+        # mu = torch.mean(x, dim=0, keepdim=True)                      # (1, D)
+        # sigma2 = torch.var(x, dim=0, unbiased=False, keepdim=True)   # (1, D)
 
-        # 避免除零错误
+        # # 避免除零错误
+        # sigma2 = torch.clamp_min(sigma2, 1e-12)
+        # mu = torch.clamp_min(mu, 1e-12)
+
+        # # 参数估计
+        # k_hat = mu**2 / sigma2
+        # theta_hat = sigma2 / mu
+
+        # return k_hat, theta_hat     # (1, D)
+        """
+        x: [N, D] 数据
+        thresholds: [D] 每一维的筛选阈值
+        """
+        N, D = x.shape
+        mu = torch.zeros((1, D), device=x.device)
+        sigma2 = torch.zeros((1, D), device=x.device)
+
+        for d in range(D):
+            # 取出该维的数据
+            xd = x[:, d]
+
+            # 根据阈值筛选
+            mask = xd < thresholds
+            xd_sel = xd[mask]
+
+            # 若筛选后为空，则跳过（或设默认值）
+            if xd_sel.numel() == 0:
+                mu[0, d] = 0.0
+                sigma2[0, d] = 1.0
+            else:
+                mu[0, d] = torch.mean(xd_sel)
+                sigma2[0, d] = torch.var(xd_sel, unbiased=False)
+
+        # 避免除零
         sigma2 = torch.clamp_min(sigma2, 1e-12)
         mu = torch.clamp_min(mu, 1e-12)
 
-        # 参数估计
+        # 伽马参数估计
         k_hat = mu**2 / sigma2
         theta_hat = sigma2 / mu
 
-        return k_hat, theta_hat     # (1, D)
+        return k_hat, theta_hat
 
-    def estimate_gengemma_params_nd(self, x, iteration, update_interval=200, sample_ratio=0.01):
+    def estimate_gengemma_params_nd(self, x, iteration, update_interval=200, sample_ratio=0.01, thresholds=1):
         if iteration%update_interval == 0 or self.a_hat is None:
             with torch.no_grad():
                 choose_idx = torch.rand_like(x[:, 0]) <= sample_ratio
@@ -5008,7 +5451,10 @@ class GaussianModel(nn.Module):
                 scale = np.zeros(d)
                 for dim in range(d):
                     dim_data = sampled_x[:, dim]
-                    
+
+                    # filter
+                    dim_data = dim_data[dim_data<thresholds]
+
                     # # 校验当前维度数据是否全为正数（广义伽马分布要求x > 0）
                     # if np.any(dim_data <= 0):
                     #     raise ValueError(f"第{dim}维度存在非正数，无法拟合广义伽马分布")
@@ -5023,7 +5469,7 @@ class GaussianModel(nn.Module):
         return self.a_hat, self.c_hat, self.scale_hat
 
 
-    def compress_scaling(self, noised_scaling, Q_scaling=None, quant_step=0.001, iteration=-1):
+    def compress_scaling(self, choose_idx, Q_scaling=None, quant_step=0.001, iteration=-1, epsilon=1e-12):
         with torch.no_grad():
             valid_mask = self.get_mask_anchor.to(torch.bool)[:, 0]
             valid_scaling = self.get_scaling[valid_mask]
@@ -5031,67 +5477,82 @@ class GaussianModel(nn.Module):
             valid_scaling_xyz = valid_scaling[:, :3]
             valid_scaling_scale = valid_scaling[:, 3:]
             # k_hat, theta_hat = self.estimate_gamma_params_torch_nd(valid_scaling_xyz)     # (1, 3)
-            a_hat, c_hat, scale_hat = self.estimate_gengemma_params_nd(valid_scaling_xyz, iteration)   # (1, 3)
+            # a_hat, c_hat, scale_hat = self.estimate_gengemma_params_nd(valid_scaling_xyz, iteration)   # (1, 3)
 
-            alpha_hat, beta_hat = self.estimate_ggd_params_fast_torch_nd(valid_scaling_scale)      # (1, 3)
-
-        scaling_xyz = noised_scaling[:, :3]
+            # alpha_hat, beta_hat = self.estimate_ggd_params_fast_torch_nd(valid_scaling_scale)      # (1, 3)
+            alpha_hat, beta_hat = self.estimate_ggd_params_fast_torch_nd(valid_scaling) 
+            
+        # scaling_xyz = noised_scaling[:, :3]
         # # manual
         # # # fit with gamma
         # log_gamma_k = torch.lgamma(k_hat)
         # bit_scaling_xyz = -(k_hat - 1) * torch.log(scaling_xyz) + scaling_xyz / theta_hat + k_hat * torch.log(theta_hat) + log_gamma_k
         # bit_scaling_xyz = bit_scaling_xyz*torch.log(1/quant_step)
+        
+        if iteration%500==0:
+            print("step:", iteration)
+            # print("a_hat", a_hat)
+            # print("c_hat", c_hat)
+            # print("scale_hat", scale_hat)  
+            print("alpha_hat", alpha_hat)
+            print("beta_hat", beta_hat)
+        # # cdf
+        # scale_hat = torch.clamp(scale_hat, min=1e-9)
+        # # print("lower:", (scaling_xyz-Q_scaling).min())
+        # z_upper = scaling_xyz+Q_scaling
+        # z_lower = torch.clamp(scaling_xyz-Q_scaling, min=1e-5)
+        # z_upper = torch.pow(z_upper / scale_hat, c_hat)
+        # z_lower = torch.pow(z_lower / scale_hat, c_hat)
+        # # likelihood_xyz = gammainc_gradx(a_hat, z_upper) -  gammainc_gradx(a_hat, z_lower)
+        # # min_upper = z_upper.min()
+        # # min_lower = z_lower.min()
+        # # print("min_lower:", min_lower)
+        # # print("min_upper:", min_upper)
+        # likelihood_xyz = torch.special.gammainc(a_hat, z_upper) -  torch.special.gammainc(a_hat, z_lower)
+        # likelihood_xyz = Low_bound.apply(likelihood_xyz)
+        # bit_scaling_xyz = -torch.log2(likelihood_xyz)
 
-        # # # fit with gengamma
-        # log_gamma = torch.lgamma(a_hat)
-        # bit_scaling_xyz = -torch.log(c_hat) + a_hat*c_hat*torch.log(scale_hat) + log_gamma - (a_hat * c_hat - 1) * torch.log(scaling_xyz) + torch.pow(scaling_xyz / scale_hat, c_hat)
-        # bit_scaling_xyz = bit_scaling_xyz*torch.log(1/quant_step)     # approximation
-
-        print("a_hat", a_hat)
-        print("c_hat", c_hat)
-        print("scale_hat", scale_hat)  
-        print("alpha_hat", alpha_hat)
-        print("beta_hat", beta_hat)
-        # cdf
-        scale_hat = torch.clamp(scale_hat, min=1e-9)
-        print("lower:", (scaling_xyz-Q_scaling).min())
-        z_upper = torch.pow((scaling_xyz+Q_scaling) / scale_hat, c_hat)
-        z_lower = torch.pow((scaling_xyz-Q_scaling) / scale_hat, c_hat)
-        # likelihood_xyz = gammainc_gradx(a_hat, z_upper) -  gammainc_gradx(a_hat, z_lower)
-        min_upper = z_upper.min()
-        min_lower = z_lower.min()
-        print("min_lower:", min_lower)
-        print("min_upper:", min_upper)
-        likelihood_xyz = torch.special.gammainc(a_hat, z_upper) -  torch.special.gammainc(a_hat, z_lower)
-        likelihood_xyz = Low_bound.apply(likelihood_xyz)
-        bit_scaling_xyz = -torch.log2(likelihood_xyz)
+        # # fit with gengamma
+        # # log_gamma = torch.lgamma(a_hat)
+        # # bit_scaling_xyz = -torch.log(c_hat) + a_hat*c_hat*torch.log(scale_hat) + log_gamma - (a_hat * c_hat - 1) * torch.log(scaling_xyz) + torch.pow(scaling_xyz / scale_hat, c_hat)
+        # scale_hat = torch.clamp(scale_hat, min=1e-9)
+        # scaling_xyz = torch.clamp(scaling_xyz, min=1e-5)
+        # bit_scaling_xyz = -(a_hat * c_hat - 1) * torch.log(scaling_xyz) + torch.pow(scaling_xyz / scale_hat, c_hat)
 
 
-        scaling_scale = noised_scaling[:, 3:]
+        # scaling_scale = noised_scaling[:, 3:]
         # # manual
-        # log_gamma = torch.lgamma(1.0/beta_hat)
-        # abs_scale = torch.abs(scaling_scale)
-        # bit_scaling_scale = -torch.log(beta_hat) + torch.log(alpha_hat) + log_gamma + torch.pow(abs_scale / alpha_hat, beta_hat)
-        # bit_scaling_scale = bit_scaling_scale*torch.log(1/quant_step)     # approximation
+        # # log_gamma = torch.lgamma(1.0/beta_hat)
+        # abs_scale = torch.abs(scaling_scale) + epsilon
+        # # bit_scaling_scale = -torch.log(beta_hat) + torch.log(alpha_hat) + log_gamma + torch.pow(abs_scale / alpha_hat, beta_hat)
+        # alpha_hat = torch.clamp(alpha_hat, min=1e-9)
+        # bit_scaling_scale = torch.pow(abs_scale / alpha_hat, beta_hat)
 
-        # cdf
-        a = 1.0 / beta_hat
-        alpha_hat = torch.clamp(alpha_hat, min=1e-9)
-        print("lower:", (scaling_scale-Q_scaling).min())
-        z_upper = torch.pow((scaling_scale+Q_scaling) / alpha_hat, beta_hat)  # (x/alpha)^beta（仅x>0时有意义）
-        z_lower = torch.pow((scaling_scale-Q_scaling) / alpha_hat, beta_hat)
-        min_upper = z_upper.min()
-        min_lower = z_lower.min()
-        print("min_lower:", min_lower)
-        print("min_upper:", min_upper)
-        # likelihood_scale = gammainc_gradx(a, z_upper) -  gammainc_gradx(a, z_lower)
-        likelihood_scale = torch.special.gammainc(a, z_upper) -  torch.special.gammainc(a, z_lower)
-        likelihood_scale = Low_bound.apply(likelihood_scale)
-        bit_scaling_scale = -torch.log2(likelihood_scale)
+        # # cdf
+        # a = 1.0 / beta_hat
+        # alpha_hat = torch.clamp(alpha_hat, min=1e-9)
+        # # print("lower:", (scaling_scale-Q_scaling).min())
+        # z_upper = scaling_scale+Q_scaling
+        # z_lower = torch.clamp(scaling_scale-Q_scaling, min=1e-5)
+        # z_upper = torch.pow(z_upper / alpha_hat, beta_hat)  # (x/alpha)^beta（仅x>0时有意义）
+        # z_lower = torch.pow(z_lower / alpha_hat, beta_hat)
+        # # min_upper = z_upper.min()
+        # # min_lower = z_lower.min()
+        # # print("min_lower:", min_lower)
+        # # print("min_upper:", min_upper)
+        # # likelihood_scale = gammainc_gradx(a, z_upper) -  gammainc_gradx(a, z_lower)
+        # likelihood_scale = torch.special.gammainc(a, z_upper) -  torch.special.gammainc(a, z_lower)
+        # likelihood_scale = Low_bound.apply(likelihood_scale)
+        # bit_scaling_scale = -torch.log2(likelihood_scale)
 
-        return torch.cat([bit_scaling_xyz, bit_scaling_scale], dim=-1)
+        # return torch.cat([bit_scaling_xyz, bit_scaling_scale], dim=-1)
 
-
+        # valid_mask = self.get_mask_anchor.to(torch.bool)[:, 0]
+        valid_scaling = self.get_scaling[choose_idx]
+        abs_scaling = torch.abs(valid_scaling-Q_scaling) + epsilon
+        bit_scaling = torch.pow(abs_scaling, beta_hat)
+        return bit_scaling
+    
     def ggd_pdf(self, x, alpha, beta):
         return (beta / (2 * alpha * gamma(1/beta))) * np.exp(-(np.abs(x)/alpha)**beta)
 
@@ -5168,7 +5629,7 @@ class GaussianModel(nn.Module):
             print(res)
 
 
-    def plot_quantized_histograms(self, X, delta=0.001, save_dir="quant_hist", combine=False, mapping=False, dist=None):
+    def plot_quantized_histograms(self, X, delta=0.001, save_dir="quant_hist", combine=False, mapping=False, dist=None, limit=False, threshold=1):
         """
         对 NxD 张量进行量化并画直方图，支持单独维度或合并在一张图。
         
@@ -5221,6 +5682,8 @@ class GaussianModel(nn.Module):
             # 每个维度单独画图
             for d in range(D):
                 col = Xq[:, d].cpu().numpy()
+                if limit:
+                    col = col[col<threshold]
 
                 if mapping: 
                     values, counts = np.unique(col, return_counts=True)
@@ -5284,9 +5747,20 @@ class GaussianModel(nn.Module):
 
             print(f"量化后各维度直方图已保存到目录: {save_dir}")
 
-    @torch.no_grad()
-    def estimate_final_bits(self):
+    def update_base_feat(self):
+        mask_anchor = self.get_mask_anchor.to(torch.bool)[:, 0]
+        _feat = self._anchor_feat[mask_anchor]
+        base_feat = _feat[:, :self.base_feat_dim]
+        base_feat, base_idx, _ = self.vq_base_feat(base_feat.unsqueeze(1))
+        base_feat = base_feat.squeeze()
 
+        self.base_feat = base_feat
+        self.base_idx = base_idx
+
+
+    @torch.no_grad()
+    def estimate_final_bits(self, step=30_000):
+        
         # Q_feat = 1
         # Q_scaling = 0.001
         # Q_offsets = 0.2
@@ -5361,6 +5835,7 @@ class GaussianModel(nn.Module):
         _grid_offsets = self._offset[mask_anchor]
         _scaling = self.get_scaling[mask_anchor]
         _mask = self.get_mask[mask_anchor]
+        valid_num  =_anchor.shape[0]
         # _sp_anchor_sign = self.spatial_anchor_sign[mask_anchor]2
         
         
@@ -5378,10 +5853,13 @@ class GaussianModel(nn.Module):
 
         # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
         #     torch.split(self.mlp_VM(hyper_prior), split_size_or_sections=[6, 6, 3*self.n_offsets, 3*self.n_offsets, 1, 1], dim=-1)  # [N_visible_anchor, 32], [N_visible_anchor, 32]
-        mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
-            torch.split(self.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*self.n_offsets, 3*self.n_offsets, 1, 1], dim=-1)  # [N_visible_anchor, 32], [N_visible_anchor, 32]
-
-        Q_feat_adj = self.mlp_feat_Q(hyper_prior)
+        # mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
+        #     torch.split(self.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*self.n_offsets, 3*self.n_offsets, 1, 1], dim=-1)  # [N_visible_anchor, 32], [N_visible_anchor, 32]
+        
+        mean_scaling, scale_scaling, mean_offsets, scale_offsets = \
+            torch.split(self.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3*self.n_offsets, 3*self.n_offsets], dim=-1)  
+        
+        Q_feat_adj, Q_scaling_adj, Q_offsets_adj = torch.split(self.mlp_feat_Q(hyper_prior), split_size_or_sections=[1, 1, 1], dim=-1)
         
         # feat_context_orig = self.calc_interp_feat(_anchor)
         # feat_context = self.get_grid_mlp(feat_context_orig)
@@ -5397,17 +5875,23 @@ class GaussianModel(nn.Module):
         # mean_adj, scale_adj, prob_adj = self.get_deform_mlp.forward(_feat)
         # mean_adj, scale_adj, prob_adj = self.get_deform_mlp.forward(_feat, torch.cat([mean, scale, prob], dim=-1).contiguous())
 
+        with torch.enable_grad():
+            base_feat = _feat[:, :self.base_feat_dim]
+            base_feat, base_idx, _ = self.vq_base_feat(base_feat.unsqueeze(1))  # require_grad
+            print("idx shape:", base_idx.shape)
+        base_feat = base_feat.squeeze()
+        self.base_feat = base_feat
+        self.base_idx = base_idx 
+        bias_feat = _feat[:, self.base_feat_dim:]
 
-
-        _feat = (STE_multistep.apply(_feat, Q_feat)).detach()
+        # _feat = (STE_multistep.apply(_feat, Q_feat)).detach()
+        bias_feat = (STE_multistep.apply(bias_feat, Q_feat)).detach()
         grid_scaling = (STE_multistep.apply(_scaling, Q_scaling)).detach()
         offsets = (STE_multistep.apply(_grid_offsets, Q_offsets.unsqueeze(1))).detach()
         offsets = offsets.view(-1, 3*self.n_offsets) 
         mask_tmp = _mask.repeat(1, 1, 3).view(-1, 3*self.n_offsets)
 
-        
-        ch_ctx = self.get_deform_mlp.forward(_feat)
-
+        ch_ctx = self.get_deform_mlp.forward(base_feat)
 
         # nac_valid_mask = mask_anchor[~self.spatial_anchor_sign]
         # knn_indices = self.knn_indices[nac_valid_mask]
@@ -5470,9 +5954,8 @@ class GaussianModel(nn.Module):
         # mean, scale = self.get_param_mlp(hyper_prior, ch_ctx, sp_ctx)
 
         mean, scale = self.get_param_mlp(hyper_prior, ch_ctx)
-        bit_feat = self.entropy_gaussian(_feat, mean, scale, Q_feat)
-
-
+        # bit_feat = self.entropy_gaussian(_feat, mean, scale, Q_feat)
+        bit_bias_feat = self.entropy_gaussian(bias_feat, mean, scale, Q_feat)
 
         # knn_indices = self.knn_indices[mask_anchor]
         # sp_feat = self._anchor_feat[mask_anchor][knn_indices]
@@ -5526,12 +6009,18 @@ class GaussianModel(nn.Module):
         # binary_feat_mask = torch.ones_like(bit_feat)
         # binary_feat_mask[..., self.base_feat_dim:] = _mask.repeat(1, 1, self.bias_dim).view(-1, self.bias_dim*self.n_offsets)
         # bit_feat = bit_feat * binary_feat_mask
+        binary_feat_mask = _mask.repeat(1, 1, self.bias_dim).view(-1, self.bias_dim*self.n_offsets)
+        bit_bias_feat = bit_bias_feat * binary_feat_mask
 
         bit_anchor = _anchor.shape[0]*3*anchor_round_digits
-        bit_feat = torch.sum(bit_feat).item()
+        # bit_feat = torch.sum(bit_feat).item()
+        bit_bias_feat = torch.sum(bit_bias_feat).item()
         bit_scaling = torch.sum(bit_scaling).item()
         bit_offsets = torch.sum(bit_offsets).item()
         
+        bit_base_feat, huf_base, tab_base = self.huffman_encode(base_idx)
+        bit_base_feat += self.vq_size*self.vq_num*self.base_feat_dim*32
+
         hash_embeddings = self.get_encoding_params()
         if self.ste_binary:
             bit_hash = get_binary_vxl_size((hash_embeddings+1)/2)[1].item()
@@ -5542,17 +6031,19 @@ class GaussianModel(nn.Module):
         bit_masks = get_binary_vxl_size(_mask)[1].item()
 
 
-        print(bit_anchor, bit_feat, bit_scaling, bit_offsets, bit_hash, bit_masks)
+        # print(bit_anchor, bit_feat, bit_scaling, bit_offsets, bit_hash, bit_masks)
+        print(bit_anchor, bit_base_feat, bit_bias_feat, bit_scaling, bit_offsets, bit_hash, bit_masks)
 
         log_info = f"\nEstimated sizes in MB: " \
                    f"anchor {round(bit_anchor/bit2MB_scale, 4)}, " \
-                   f"feat {round(bit_feat/bit2MB_scale, 4)}, " \
+                   f"base_feat {round(bit_base_feat/bit2MB_scale, 4)}, " \
+                   f"bias_feat {round(bit_bias_feat/bit2MB_scale, 4)}, " \
                    f"scaling {round(bit_scaling/bit2MB_scale, 4)}, " \
                    f"offsets {round(bit_offsets/bit2MB_scale, 4)}, " \
                    f"hash {round(bit_hash/bit2MB_scale, 4)}, " \
                    f"masks {round(bit_masks/bit2MB_scale, 4)}, " \
                    f"MLPs {round(self.get_mlp_size()[0]/bit2MB_scale, 4)}, " \
-                   f"Total {round((bit_anchor + bit_feat + bit_scaling + bit_offsets + bit_hash + bit_masks + self.get_mlp_size()[0])/bit2MB_scale, 4)}"
+                   f"Total {round((bit_anchor + bit_base_feat +bit_bias_feat+  bit_scaling + bit_offsets + bit_hash + bit_masks + self.get_mlp_size()[0])/bit2MB_scale, 4)}"
 
         return log_info
 
@@ -5561,9 +6052,11 @@ class GaussianModel(nn.Module):
 
         t_total = 0
         t_anchor = 0
-        t_feat = 0
+        t_base_feat = 0
+        t_bias_feat = 0
         t_scaling = 0
         t_offset = 0
+        t_hash = 0
         t_mask = 0
         t_codec = 0
 
@@ -5578,8 +6071,18 @@ class GaussianModel(nn.Module):
         _grid_offsets = self._offset[mask_anchor]  # N, 10, 3
         _scaling = self.get_scaling[mask_anchor]  # N, 6
         _mask = self.get_mask[mask_anchor]  # N, 10, 1
-        knn_indices = self.knn_indices[mask_anchor]  # for mortan sorted feat
+        
+        if self.base_feat is not None:
+            _base_feat = self.base_feat
+            _base_idx = self.base_idx
+        else:
+            with torch.enable_grad():
+                _base_feat = _feat[:, :self.base_feat_dim]
+                _base_feat, _base_idx, _ = self.vq_base_feat(_base_feat.unsqueeze(1))  # require_grad
 
+        _base_feat = _base_feat.squeeze()
+        _bias_feat = _feat[:, self.base_feat_dim:]
+        
         N = _anchor.shape[0]
 
         t_anchor_0 = get_time()
@@ -5593,134 +6096,125 @@ class GaussianModel(nn.Module):
         t_anchor += get_time() - t_anchor_0
 
         _anchor = _anchor_int * self.voxel_size
-        _feat = _feat[sorted_indices]
+        _base_idx = _base_idx[sorted_indices]
+        _base_feat = _base_feat[sorted_indices]
+        _bias_feat = _bias_feat[sorted_indices]
         _grid_offsets = _grid_offsets[sorted_indices]
         _scaling = _scaling[sorted_indices]
         _mask = _mask[sorted_indices]
-        knn_indices = knn_indices[sorted_indices]
-
-        level_signs, level_indices = self.get_level_indices(_anchor_int, decoding=True)
-        encode_order = torch.cat(level_indices)
-        dims = [5, 10, 15, 20]
 
         torch.save(self.x_bound_min, os.path.join(pre_path_name, 'x_bound_min.pkl'))
         torch.save(self.x_bound_max, os.path.join(pre_path_name, 'x_bound_max.pkl'))
 
+        steps = (N // MAX_batch_size) if (N % MAX_batch_size) == 0 else (N // MAX_batch_size + 1)
 
-        bit_feat_list = []
+        bit_bias_feat_list = []
+        bit_scaling_list = []
+        bit_offsets_list = []
 
+        hash_b_name = os.path.join(pre_path_name, 'hash.b')
         masks_b_name = os.path.join(pre_path_name, 'masks.b')
+        base_feat_b_name = os.path.join(pre_path_name, 'base_feat')
 
-        Q_feat = 1
-        Q_scaling = 0.001
-        Q_offsets = 0.2
+        for s in range(steps):
+            N_start = s * MAX_batch_size
+            N_end = min((s+1)*MAX_batch_size, N)
 
-
-
-        scaling_b_name = os.path.join(pre_path_name, 'scaling.b')
-        offsets_b_name = os.path.join(pre_path_name, 'offsets.b')
-
-        
-        hyper_prior = self.query_triplane(_anchor, training=False)
-        # encode scaling and offsets
-        mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
-            torch.split(self.mlp_VM(hyper_prior), split_size_or_sections=[6, 6, 3*self.n_offsets, 3*self.n_offsets, 1, 1], dim=-1)  # [N_visible_anchor, 32], [N_visible_anchor, 32]
-        Q_feat_adj = self.mlp_feat_Q(hyper_prior)
-
-        ## sort
-        _scaling = _scaling[encode_order]
-        mean_scaling = mean_scaling[encode_order]
-        scale_scaling = scale_scaling[encode_order]
-        Q_scaling_adj = Q_scaling_adj[encode_order]
-
-        _mask = _mask[encode_order]
-        _grid_offsets = _grid_offsets[encode_order]
-        mean_offsets = mean_offsets[encode_order]
-        scale_offsets = scale_offsets[encode_order]
-        Q_offsets_adj = Q_offsets_adj[encode_order]
-
-        Q_feat_adj = Q_feat_adj.contiguous().repeat(1, _feat.shape[-1])
-        Q_scaling_adj = Q_scaling_adj.contiguous().repeat(1, mean_scaling.shape[-1]).view(-1)
-        Q_offsets_adj = Q_offsets_adj.contiguous().repeat(1, mean_offsets.shape[-1]).view(-1)
-        mean_scaling = mean_scaling.contiguous().view(-1)
-        mean_offsets = mean_offsets.contiguous().view(-1)
-        # scale_scaling = torch.clamp(scale_scaling.contiguous().view(-1), min=1e-9)
-        scale_scaling = scale_scaling.contiguous().view(-1)
-
-        scale_offsets = torch.clamp(scale_offsets.contiguous().view(-1), min=1e-9)
-        Q_feat = Q_feat * (1 + torch.tanh(Q_feat_adj))
-        Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
-        Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj))
+            bias_feat_b_name = os.path.join(pre_path_name, 'bias_feat.b').replace('.b', f'_{s}.b')
+            scaling_b_name = os.path.join(pre_path_name, 'scaling.b').replace('.b', f'_{s}.b')
+            offsets_b_name = os.path.join(pre_path_name, 'offsets.b').replace('.b', f'_{s}.b')
 
 
+            Q_feat = 1
+            Q_scaling = 0.001
+            Q_offsets = 0.2
 
-        t_scaling_0 = get_time()
-        scaling = _scaling.view(-1)  # [N_num*6]
-        # scaling = STE_multistep.apply(scaling, Q_scaling, self.get_scaling.mean())
-        scaling = STE_multistep.apply(scaling, Q_scaling)
-        torch.cuda.synchronize(); t0 = time.time()
-        bit_scaling = encoder_gaussian_chunk(scaling, mean_scaling, scale_scaling, Q_scaling, file_name=scaling_b_name, chunk_size=10_0000)
-        torch.cuda.synchronize(); t_codec += time.time() - t0
-        t_scaling += get_time() - t_scaling_0
+            anchor_slice = _anchor[N_start:N_end]
 
-        t_offset_0 = get_time()
-        mask = _mask.repeat(1, 1, 3).view(-1, 3*self.n_offsets).view(-1).to(torch.bool)  # [N_num*K*3]
-        offsets = _grid_offsets.view(-1, 3*self.n_offsets).view(-1)  # [N_num*K*3]
-        offsets = STE_multistep.apply(offsets, Q_offsets, self._offset.mean())
-        offsets[~mask] = 0.0
-        torch.cuda.synchronize(); t0 = time.time()
-        bit_offsets = encoder_gaussian_chunk(offsets[mask], mean_offsets[mask], scale_offsets[mask], Q_offsets[mask], file_name=offsets_b_name, chunk_size=10_0000)
-        torch.cuda.synchronize(); t_codec += time.time() - t0
-        t_offset += get_time() - t_offset_0
+            # encode feat
+            hyper_prior = self.calc_interp_feat(anchor_slice)  # [N_num, ?]
+            # many [N_num, ?]
+            mean_scaling, scale_scaling, mean_offsets, scale_offsets = \
+                torch.split(self.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3 * self.n_offsets, 3 * self.n_offsets], dim=-1)
+            Q_feat_adj, Q_scaling_adj, Q_offsets_adj = torch.split(self.mlp_feat_Q(hyper_prior), split_size_or_sections=[1, 1, 1], dim=-1)
 
-        torch.cuda.empty_cache()
+            Q_feat_adj = Q_feat_adj.contiguous().repeat(1, self.n_offsets*self.bias_dim).view(-1)
+            Q_scaling_adj = Q_scaling_adj.contiguous().repeat(1, mean_scaling.shape[-1]).view(-1)
+            Q_offsets_adj = Q_offsets_adj.contiguous().repeat(1, mean_offsets.shape[-1]).view(-1)
+            mean_scaling = mean_scaling.contiguous().view(-1)
+            mean_offsets = mean_offsets.contiguous().view(-1)
+            scale_scaling = torch.clamp(scale_scaling.contiguous().view(-1), min=1e-9)
+            scale_offsets = torch.clamp(scale_offsets.contiguous().view(-1), min=1e-9)
+            Q_feat = Q_feat * (1 + torch.tanh(Q_feat_adj))
+            Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
+            Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj))
 
-
-        # encode feat
-        t_feat_0 = get_time()
-        # _feat = STE_multistep.apply(_feat, Q_feat, self._anchor_feat.mean())
-        _feat = STE_multistep.apply(_feat, Q_feat)
-        sp_feat = _feat[knn_indices]
-        sp_ctx = self.get_spatial_mlp.forward(sp_feat, level_signs)
-        ch_ctx = self.get_deform_mlp.forward(_feat, level_signs)
-        means, scales = self.get_param_mlp(hyper_prior, ch_ctx, sp_ctx, level_signs)
-        # scales = torch.clamp(scales, min=1e-9)
-        t_feat += get_time() - t_feat_0
-
-        for level_id, level_sign in enumerate(level_signs):
-            level_feat = _feat[level_sign]
-            level_means = means[level_sign]
-            level_scales = scales[level_sign]
-            level_Q = Q_feat[level_sign]
-            feat_b_name = os.path.join(pre_path_name, 'feat.b').replace('.b', f'_{level_id}.b')
-            pre_dims = 0
-            bit_feat = 0
+            base_feat = _base_feat[N_start:N_end]
+            bias_feat = _bias_feat[N_start:N_end].view(-1)
+            bias_feat = STE_multistep.apply(bias_feat, Q_feat, self._anchor_feat.mean())
             torch.cuda.synchronize(); t0 = time.time()
-            t_feat_0 = get_time()
-            for dim_id, dim in enumerate(dims):
-                level_ch_feat = level_feat[:, pre_dims:pre_dims+dim].contiguous().view(-1)
-                level_ch_means = level_means[:, pre_dims:pre_dims+dim].contiguous().view(-1)
-                level_ch_scales = level_scales[:, pre_dims:pre_dims+dim].contiguous().view(-1)
-                level_ch_Q = level_Q[:, pre_dims:pre_dims+dim].contiguous().view(-1)
-                bit_feat += encoder_gaussian_chunk(
-                    level_ch_feat,
-                    level_ch_means,
-                    level_ch_scales,
-                    level_ch_Q,
-                    file_name=feat_b_name.replace('.b', f'_{dim_id}.b'), chunk_size=50_0000)
-                
-                pre_dims+=dim
 
-            t_feat += get_time() - t_feat_0
+            t_bias_feat_0 = get_time()
+            ch_ctx = self.get_deform_mlp.forward(base_feat)
+            mean, scale = self.get_param_mlp(hyper_prior, ch_ctx)
+            scale = torch.clamp(scale, min=1e-9)
+            mean = mean.contiguous().view(-1)
+            scale = scale.contiguous().view(-1)
+            mask = _mask[N_start:N_end]
+            mask = mask.repeat(1, 1, self.bias_dim).view(-1, self.bias_dim*self.n_offsets).view(-1).to(torch.bool)  # [N_num*K*3]
+            bit_bias_feat = encoder_gaussian_chunk(bias_feat[mask], mean[mask], scale[mask], Q_feat[mask], file_name=bias_feat_b_name, chunk_size=10_0000)
+
             torch.cuda.synchronize(); t_codec += time.time() - t0
-            bit_feat_list.append(bit_feat)
+            bit_bias_feat_list.append(bit_bias_feat)
+            t_bias_feat += get_time() - t_bias_feat_0
+
+
+            t_scaling_0 = get_time()
+            scaling = _scaling[N_start:N_end].view(-1)  # [N_num*6]
+            scaling = STE_multistep.apply(scaling, Q_scaling, self.get_scaling.mean())
+            torch.cuda.synchronize(); t0 = time.time()
+            bit_scaling = encoder_gaussian_chunk(scaling, mean_scaling, scale_scaling, Q_scaling, file_name=scaling_b_name, chunk_size=10_0000)
+            torch.cuda.synchronize(); t_codec += time.time() - t0
+            bit_scaling_list.append(bit_scaling)
+            t_scaling += get_time() - t_scaling_0
+
+            t_offset_0 = get_time()
+            mask = _mask[N_start:N_end]  # {0, 1}  # [N_num, K, 1]
+            mask = mask.repeat(1, 1, 3).view(-1, 3*self.n_offsets).view(-1).to(torch.bool)  # [N_num*K*3]
+            offsets = _grid_offsets[N_start:N_end].view(-1, 3*self.n_offsets).view(-1)  # [N_num*K*3]
+            offsets = STE_multistep.apply(offsets, Q_offsets, self._offset.mean())
+            offsets[~mask] = 0.0
+            torch.cuda.synchronize(); t0 = time.time()
+            bit_offsets = encoder_gaussian_chunk(offsets[mask], mean_offsets[mask], scale_offsets[mask], Q_offsets[mask], file_name=offsets_b_name, chunk_size=10_0000)
+            torch.cuda.synchronize(); t_codec += time.time() - t0
+            bit_offsets_list.append(bit_offsets)
+            t_offset += get_time() - t_offset_0
 
             torch.cuda.empty_cache()
 
-
-
         bit_anchor = bits_xyz
-        bit_feat = sum(bit_feat_list)
+        bit_bias_feat = sum(bit_bias_feat_list)
+        bit_scaling = sum(bit_scaling_list)
+        bit_offsets = sum(bit_offsets_list)
+
+        t_base_0 = get_time()
+        bit_base_feat, huf_base, tab_base = self.huffman_encode(_base_idx)
+        bit_base_feat += self.vq_size*self.vq_num*self.base_feat_dim*32
+        save_dict = dict()
+        save_dict["base_feat"] = np.frombuffer(huf_base, dtype=np.uint8)
+        save_dict["huftable_base_feat"] = tab_base
+        save_dict["codebook_base_feat"] = self.vq_base_feat.cpu().state_dict()
+        np.savez_compressed(base_feat_b_name, **save_dict)
+        t_base_feat += get_time() - t_base_0
+
+
+        t_hash_0 = get_time()
+        hash_embeddings = self.get_encoding_params()  # {-1, 1}
+        if self.ste_binary:
+            bit_hash = encoder(((hash_embeddings.view(-1) + 1) / 2), file_name=hash_b_name)
+        else:
+            bit_hash = hash_embeddings.numel()*32
+        t_hash += get_time() - t_hash_0
 
 
         t_mask_0 = get_time()
@@ -5733,32 +6227,28 @@ class GaussianModel(nn.Module):
         print('encoding time:', t2 - t1)
         print('codec time:', t_codec)
 
-        # adjust opacity and rotation order for prefilter
-        with torch.no_grad():
-            self._opacity.data = self._opacity[mask_anchor][sorted_indices][encode_order]
-            self._rotation.data = self._rotation[mask_anchor][sorted_indices][encode_order]
-
-
         # 32*3*2/bit2MB_scale is for xyz_bound_min and xyz_bound_max
         log_info = f"\nEncoded sizes in MB: " \
                    f"anchor {round(bit_anchor/bit2MB_scale, 4)}, " \
-                   f"feat {round(bit_feat/bit2MB_scale, 4)}, " \
+                   f"base_feat {round(bit_base_feat/bit2MB_scale, 4)}, " \
+                   f"bias_feat {round(bit_bias_feat/bit2MB_scale, 4)}, " \
                    f"scaling {round(bit_scaling/bit2MB_scale, 4)}, " \
                    f"offsets {round(bit_offsets/bit2MB_scale, 4)}, " \
+                   f"hash {round(bit_hash/bit2MB_scale, 4)}, " \
                    f"masks {round(bit_masks/bit2MB_scale, 4)}, " \
                    f"MLPs {round(self.get_mlp_size()[0]/bit2MB_scale, 4)}, " \
-                   f"Total {round((bit_anchor + bit_feat + bit_scaling + bit_offsets + bit_masks + self.get_mlp_size()[0])/bit2MB_scale + 32*3*2/bit2MB_scale, 4)}, " \
+                   f"Total {round((bit_anchor + bit_base_feat +bit_bias_feat+ bit_scaling + bit_offsets + bit_hash + bit_masks + self.get_mlp_size()[0])/bit2MB_scale + 32*3*2/bit2MB_scale, 4)}, " \
                    f"EncTime {round(t2 - t1, 4)}"
         log_info_time = f"\nEncoded time in s: " \
                    f"anchor {round(t_anchor, 4)}, " \
-                   f"feat {round(t_feat, 4)}, " \
+                   f"base_feat {round(t_base_feat, 4)}, " \
+                   f"bias_feat {round(t_bias_feat, 4)}, " \
                    f"scaling {round(t_scaling, 4)}, " \
                    f"offsets {round(t_offset, 4)}, " \
+                   f"hash {round(t_hash, 4)}, " \
                    f"masks {round(t_mask, 4)}, " \
                    f"Total {round(t_total, 4)}"
         log_info = log_info + log_info_time
-
-        
         return log_info
 
     @torch.no_grad()
@@ -5766,9 +6256,11 @@ class GaussianModel(nn.Module):
 
         t_total = 0
         t_anchor = 0
-        t_feat = 0
+        t_bias_feat = 0
+        t_base_feat = 0
         t_scaling = 0
         t_offset = 0
+        t_hash = 0
         t_mask = 0
 
         t_total_0 = get_time()
@@ -5779,8 +6271,14 @@ class GaussianModel(nn.Module):
         self.x_bound_min = torch.load(os.path.join(pre_path_name, 'x_bound_min.pkl'))
         self.x_bound_max = torch.load(os.path.join(pre_path_name, 'x_bound_max.pkl'))
 
+        xyz_decoded_list = []
+        bias_feat_decoded_list = []
+        scaling_decoded_list = []
+        offsets_decoded_list = []
 
+        hash_b_name = os.path.join(pre_path_name, 'hash.b')
         masks_b_name = os.path.join(pre_path_name, 'masks.b')
+        base_feat_b_name = os.path.join(pre_path_name, 'base_feat')
 
         t_anchor_0 = get_time()
         npz_path = os.path.join(pre_path_name, 'xyz_gpcc.npz')
@@ -5794,102 +6292,105 @@ class GaussianModel(nn.Module):
         t_anchor += get_time() - t_anchor_0
         N = anchor_decoded.shape[0]
 
-        level_signs, level_indices = self.get_level_indices(_anchor_int_dec, decoding=True)
-        encode_order = torch.cat(level_indices)
-        anchor_decoded = anchor_decoded[encode_order]
-        level_nums = [indice.shape[0] for indice in level_indices]
-        dims = [5, 10, 15, 20]
-
+        steps = (N // MAX_batch_size) if (N % MAX_batch_size) == 0 else (N // MAX_batch_size + 1)
         t_mask_0 = get_time()
         masks_decoded = decoder(N*self.n_offsets, masks_b_name)  # {0, 1}
         masks_decoded = masks_decoded.view(-1, self.n_offsets, 1)
         t_mask += get_time() - t_mask_0
 
-
-        scaling_b_name = os.path.join(pre_path_name, 'scaling.b')
-        offsets_b_name = os.path.join(pre_path_name, 'offsets.b')
-
-        Q_feat = 1
-        Q_scaling = 0.001
-        Q_offsets = 0.2
-
-        hyper_prior = self.query_triplane(anchor_decoded, training=False)
-        # decode scaling and offsets
-        mean_scaling, scale_scaling, mean_offsets, scale_offsets, Q_scaling_adj, Q_offsets_adj = \
-            torch.split(self.mlp_VM(hyper_prior), split_size_or_sections=[6, 6, 3*self.n_offsets, 3*self.n_offsets, 1, 1], dim=-1)  # [N_visible_anchor, 32], [N_visible_anchor, 32]
-        Q_feat_adj = self.mlp_feat_Q(hyper_prior)
-
-        Q_feat_adj = Q_feat_adj.contiguous().repeat(1, 50)
-        Q_scaling_adj = Q_scaling_adj.contiguous().repeat(1, mean_scaling.shape[-1]).view(-1)
-        Q_offsets_adj = Q_offsets_adj.contiguous().repeat(1, mean_offsets.shape[-1]).view(-1)
-
-        mean_scaling = mean_scaling.contiguous().view(-1)
-        mean_offsets = mean_offsets.contiguous().view(-1)
-
-        # scale_scaling = torch.clamp(scale_scaling.contiguous().view(-1), min=1e-9)
-        scale_scaling = scale_scaling.contiguous().view(-1)
-        
-        scale_offsets = torch.clamp(scale_offsets.contiguous().view(-1), min=1e-9)
-        Q_feat = Q_feat * (1 + torch.tanh(Q_feat_adj))
-        Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
-        Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj))
-
-        t_scaling_0 = get_time()
-        scaling_decoded = decoder_gaussian_chunk(mean_scaling, scale_scaling, Q_scaling, file_name=scaling_b_name, chunk_size=10_0000)
-        scaling_decoded = scaling_decoded.view(N, 6)  # [N_num, 6]
-        t_scaling += get_time() - t_scaling_0
-
-        t_offset_0 = get_time()
-        masks_tmp = masks_decoded.repeat(1, 1, 3).view(-1, 3 * self.n_offsets).view(-1).to(torch.bool)
-        offsets_decoded_tmp = decoder_gaussian_chunk(mean_offsets[masks_tmp], scale_offsets[masks_tmp], Q_offsets[masks_tmp], file_name=offsets_b_name, chunk_size=10_0000)
-        offsets_decoded = torch.zeros_like(mean_offsets)
-        offsets_decoded[masks_tmp] = offsets_decoded_tmp
-        offsets_decoded = offsets_decoded.view(N, -1).view(N, self.n_offsets, 3)  # [N_num, K, 3]
-        t_offset += get_time() - t_offset_0
-
-        torch.cuda.empty_cache()
+        t_hash_0 = get_time()
+        if self.ste_binary:
+            N_hash = torch.zeros_like(self.get_encoding_params()).numel()
+            hash_embeddings = decoder(N_hash, hash_b_name)  # {0, 1}
+            hash_embeddings = (hash_embeddings * 2 - 1).to(torch.float32)
+            hash_embeddings = hash_embeddings.view(-1, self.n_features_per_level)
+        t_hash += get_time() - t_hash_0
 
 
+        t_base_0 = get_time()
+        base_path = base_feat_b_name + '.npz'
+        load_dict = np.load(base_path, allow_pickle=True)
+        codec = PrefixCodec(load_dict["huftable_base_feat"].item())
+        base_feat = codec.decode(load_dict["base_feat"])
+        self.vq_base_feat.load_state_dict(load_dict["codebook_base_feat"].item())
+        base_feat_codes = self.vq_base_feat.get_codes_from_indices(torch.tensor(base_feat).cuda().reshape(-1,1,self.vq_num))
+        base_feat_decoded = self.vq_base_feat.project_out(reduce(base_feat_codes, 'q ... -> ...', 'sum')).squeeze(1).cuda()
 
-        # decode feat
-        knn_indices_list = self.decoding_knn(anchor_decoded, level_nums)
-        feat_decoded = torch.empty([0, 50], dtype=torch.float32, device='cuda') 
-        pre_nums = 0
-        for level_id, level_num in enumerate(level_nums):
-            feat_b_name = os.path.join(pre_path_name, 'feat.b').replace('.b', f'_{level_id}.b')
-            pre_dims = 0
-            tmp_decoded = torch.empty([level_num, 0], dtype=torch.float32, device='cuda')
-            tmp_hyper = hyper_prior[pre_nums:pre_nums+level_num]
-            tmp_Q = Q_feat[pre_nums:pre_nums+level_num]
-            t_feat_0 = get_time()
-            for dim_id, dim in enumerate(dims):
-                ch_ctx = self.get_deform_mlp.forward(feat_q=tmp_decoded, ch_to_dec=dim_id, decoding=True, group_to_dec=level_id, group_num=level_num)
-                if level_id == 0:
-                    means, scales = self.get_param_mlp(hyper_prior=tmp_hyper, ch_ctx=ch_ctx, ch_to_dec=dim_id, decoding=True, group_to_dec=level_id)
-                else:
-                    knn_indices = knn_indices_list[level_id-1]
-                    sp_feat = feat_decoded[:, pre_dims:pre_dims+dim][knn_indices]
-                    sp_ctx = self.get_spatial_mlp(feat_q=sp_feat, ch_to_dec=dim_id, decoding=True, group_to_dec=level_id)
-                    means, scales = self.get_param_mlp(hyper_prior=tmp_hyper, ch_ctx=ch_ctx, sp_ctx=sp_ctx, ch_to_dec=dim_id, decoding=True, group_to_dec=level_id)
+        t_base_feat += get_time() - t_base_0
 
-                # scales = torch.clamp(scales, min=1e-9)
 
-                ch_decoded = decoder_gaussian_chunk(
-                    means.contiguous().view(-1),
-                    scales.contiguous().view(-1),
-                    tmp_Q[:, pre_dims:pre_dims+dim].contiguous().view(-1),
-                    file_name=feat_b_name.replace('.b', f'_{dim_id}.b'), 
-                    chunk_size=50_0000
-                )
-                ch_decoded = ch_decoded.view(-1, dim).cuda()
-                pre_dims+=dim
-                tmp_decoded = torch.cat([tmp_decoded, ch_decoded], dim=-1)
+        for s in range(steps):
 
-            pre_nums+=level_num
-            feat_decoded = torch.cat([feat_decoded, tmp_decoded], dim=0)
-            t_feat += get_time() - t_feat_0
+            N_num = min(MAX_batch_size, N - s*MAX_batch_size)
+            N_start = s * MAX_batch_size
+            N_end = min((s+1)*MAX_batch_size, N)
+            # sizes of MLPs is not included here
+            bias_feat_b_name = os.path.join(pre_path_name, 'bias_feat.b').replace('.b', f'_{s}.b')
+            scaling_b_name = os.path.join(pre_path_name, 'scaling.b').replace('.b', f'_{s}.b')
+            offsets_b_name = os.path.join(pre_path_name, 'offsets.b').replace('.b', f'_{s}.b')
 
-        torch.cuda.empty_cache()
+            Q_feat = 1
+            Q_scaling = 0.001
+            Q_offsets = 0.2
+
+            # encode feat
+            anchor_sort = anchor_decoded[N_start:N_end]
+            hyper_prior = self.calc_interp_feat(anchor_sort)  # [N_num, ?]
+            # many [N_num, ?]
+            mean_scaling, scale_scaling, mean_offsets, scale_offsets = \
+                torch.split(self.get_grid_mlp(hyper_prior), split_size_or_sections=[6, 6, 3 * self.n_offsets, 3 * self.n_offsets], dim=-1)
+            Q_feat_adj, Q_scaling_adj, Q_offsets_adj = torch.split(self.mlp_feat_Q(hyper_prior), split_size_or_sections=[1, 1, 1], dim=-1)
+
+            Q_feat_adj = Q_feat_adj.contiguous().repeat(1, self.n_offsets*self.bias_dim).view(-1)
+            Q_scaling_adj = Q_scaling_adj.contiguous().repeat(1, mean_scaling.shape[-1]).view(-1)
+            Q_offsets_adj = Q_offsets_adj.contiguous().repeat(1, mean_offsets.shape[-1]).view(-1)
+
+            mean_scaling = mean_scaling.contiguous().view(-1)
+            mean_offsets = mean_offsets.contiguous().view(-1)
+
+            scale_scaling = torch.clamp(scale_scaling.contiguous().view(-1), min=1e-9)
+            scale_offsets = torch.clamp(scale_offsets.contiguous().view(-1), min=1e-9)
+            Q_feat = Q_feat * (1 + torch.tanh(Q_feat_adj))
+            Q_scaling = Q_scaling * (1 + torch.tanh(Q_scaling_adj))
+            Q_offsets = Q_offsets * (1 + torch.tanh(Q_offsets_adj))
+
+            t_bias_feat_0 = get_time()
+            base_feat_decoded_tmp = base_feat_decoded[N_start:N_end]
+            ch_ctx = self.get_deform_mlp.forward(base_feat_decoded_tmp)
+            mean, scale = self.get_param_mlp(hyper_prior, ch_ctx)
+            mean = mean.contiguous().view(-1)
+            scale = scale.contiguous().view(-1)
+            scale = torch.clamp(scale, min=1e-9)
+            masks_tmp = masks_decoded[N_start:N_end].repeat(1, 1, self.bias_dim).view(-1, self.bias_dim * self.n_offsets).view(-1).to(torch.bool)
+            bias_feat_decoded_tmp = decoder_gaussian_chunk(mean[masks_tmp], scale[masks_tmp], Q_feat[masks_tmp], file_name=bias_feat_b_name, chunk_size=10_0000)
+            bias_feat_decoded = torch.zeros_like(mean)
+            bias_feat_decoded[masks_tmp] = bias_feat_decoded_tmp
+            bias_feat_decoded = bias_feat_decoded.view(N_num, -1)
+            bias_feat_decoded_list.append(bias_feat_decoded)
+            t_bias_feat += get_time() - t_bias_feat_0
+
+            t_scaling_0 = get_time()
+            scaling_decoded = decoder_gaussian_chunk(mean_scaling, scale_scaling, Q_scaling, file_name=scaling_b_name, chunk_size=10_0000)
+            scaling_decoded = scaling_decoded.view(N_num, 6)  # [N_num, 6]
+            scaling_decoded_list.append(scaling_decoded)
+            t_scaling += get_time() - t_scaling_0
+
+            t_offset_0 = get_time()
+            masks_tmp = masks_decoded[N_start:N_end].repeat(1, 1, 3).view(-1, 3 * self.n_offsets).view(-1).to(torch.bool)
+            offsets_decoded_tmp = decoder_gaussian_chunk(mean_offsets[masks_tmp], scale_offsets[masks_tmp], Q_offsets[masks_tmp], file_name=offsets_b_name, chunk_size=10_0000)
+            offsets_decoded = torch.zeros_like(mean_offsets)
+            offsets_decoded[masks_tmp] = offsets_decoded_tmp
+            offsets_decoded = offsets_decoded.view(N_num, -1).view(N_num, self.n_offsets, 3)  # [N_num, K, 3]
+            offsets_decoded_list.append(offsets_decoded)
+            t_offset += get_time() - t_offset_0
+
+            xyz_decoded_list.append(anchor_sort)
+
+            torch.cuda.empty_cache()
+
+        bias_feat_decoded = torch.cat(bias_feat_decoded_list, dim=0)
+        scaling_decoded = torch.cat(scaling_decoded_list, dim=0)
+        offsets_decoded = torch.cat(offsets_decoded_list, dim=0)
 
         t_total += get_time() - t_total_0
 
@@ -5898,35 +6399,49 @@ class GaussianModel(nn.Module):
 
         # fill back N_full
         _anchor = torch.zeros(size=[N, 3], device='cuda')
-    
+        _anchor_feat = torch.zeros(size=[N, self.feat_dim], device='cuda')
         _offset = torch.zeros(size=[N, self.n_offsets, 3], device='cuda')
         _scaling = torch.zeros(size=[N, 6], device='cuda')
         _mask = torch.zeros(size=[N, self.n_offsets+1, 1], device='cuda')
 
         _anchor[:N] = anchor_decoded
-
+        _anchor_feat[:, :self.base_feat_dim] = base_feat_decoded
+        _anchor_feat[:, self.base_feat_dim:] = bias_feat_decoded
         _offset[:N] = offsets_decoded
         _scaling[:N] = scaling_decoded
         _mask[:N, :10] = masks_decoded
 
         print('Start replacing parameters with decoded ones...')
         # replace attributes by decoded ones
-        self._anchor_feat = nn.Parameter(feat_decoded)
+        self._anchor_feat = nn.Parameter(_anchor_feat)
         self._offset = nn.Parameter(_offset)
         self.decoded_version = True
         self._anchor = nn.Parameter(_anchor)
         self._scaling = nn.Parameter(_scaling)
         self._mask = nn.Parameter(_mask)
-        
 
+        if self.ste_binary:
+            if self.use_2D:
+                len_3D = self.encoding_xyz.encoding_xyz.params.shape[0]
+                len_2D = self.encoding_xyz.encoding_xy.params.shape[0]
+                self.encoding_xyz.encoding_xyz.params = nn.Parameter(hash_embeddings[0:len_3D])
+                self.encoding_xyz.encoding_xy.params = nn.Parameter(hash_embeddings[len_3D:len_3D+len_2D])
+                self.encoding_xyz.encoding_xz.params = nn.Parameter(hash_embeddings[len_3D+len_2D:len_3D+len_2D*2])
+                self.encoding_xyz.encoding_yz.params = nn.Parameter(hash_embeddings[len_3D+len_2D*2:len_3D+len_2D*3])
+            else:
+                self.encoding_xyz.params = nn.Parameter(hash_embeddings)
+
+        print('Parameters are successfully replaced by decoded ones!')
 
         log_info = f"\nDecTime {round(t2 - t1, 4)}"
 
         log_info_time = f"\nDecoded time in s: " \
                         f"anchor {round(t_anchor, 4)}, " \
-                        f"feat {round(t_feat, 4)}, " \
+                        f"base_feat {round(t_base_feat, 4)}, " \
+                        f"bias_feat {round(t_bias_feat, 4)}, " \
                         f"scaling {round(t_scaling, 4)}, " \
                         f"offsets {round(t_offset, 4)}, " \
+                        f"hash {round(t_hash, 4)}, " \
                         f"masks {round(t_mask, 4)}, " \
                         f"Total {round(t_total, 4)}"
         log_info = log_info + log_info_time

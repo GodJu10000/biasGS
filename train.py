@@ -175,17 +175,17 @@ def training(args_param, dataset, opt, pipe, dataset_name, testing_iterations, s
         if iteration % 1000 == 0 and bit_per_param is not None:
             with torch.no_grad():
                 valid_num = gaussians.get_mask_anchor.to(torch.bool)[:, 0].sum().item()
-
-                ttl_size_feat_MB = bit_per_feat_param.item() * valid_num * gaussians.feat_dim / bit2MB_scale
-                ttl_size_scaling_MB = bit_per_scaling_param.item() * valid_num * 6 / bit2MB_scale
-                ttl_size_offsets_MB = bit_per_offsets_param.item() * valid_num * 3 * gaussians.n_offsets / bit2MB_scale
+                all_num = gaussians.get_anchor.shape[0]
+                ttl_size_feat_MB = bit_per_feat_param.item() * all_num * gaussians.feat_dim / bit2MB_scale
+                ttl_size_scaling_MB = bit_per_scaling_param.item() * all_num * 6 / bit2MB_scale
+                ttl_size_offsets_MB = bit_per_offsets_param.item() * all_num * 3 * gaussians.n_offsets / bit2MB_scale
                 # ttl_size_knn = bit_per_knn.item() * valid_num / bit2MB_scale
                 ttl_size_MB = ttl_size_feat_MB + ttl_size_scaling_MB + ttl_size_offsets_MB
 
             logger.info("\n----------------------------------------------------------------------------------------")
-            logger.info("\n-----[ITER {}] bits info: bit_per_feat_param={}, valid_num={}, ttl_size_feat_MB={}-----".format(iteration, bit_per_feat_param.item(), valid_num, ttl_size_feat_MB))
-            logger.info("\n-----[ITER {}] bits info: bit_per_scaling_param={}, valid_num={}, ttl_size_scaling_MB={}-----".format(iteration, bit_per_scaling_param.item(), valid_num, ttl_size_scaling_MB))
-            logger.info("\n-----[ITER {}] bits info: bit_per_offsets_param={}, valid_num={}, ttl_size_offsets_MB={}-----".format(iteration, bit_per_offsets_param.item(), valid_num, ttl_size_offsets_MB))
+            logger.info("\n-----[ITER {}] bits info: bit_per_feat_param={}, valid_num={}, all_num={}, ttl_size_feat_MB={}-----".format(iteration, bit_per_feat_param.item(), valid_num, all_num, ttl_size_feat_MB))
+            logger.info("\n-----[ITER {}] bits info: bit_per_scaling_param={}, valid_num={}, all_num={}, ttl_size_scaling_MB={}-----".format(iteration, bit_per_scaling_param.item(), valid_num, all_num, ttl_size_scaling_MB))
+            logger.info("\n-----[ITER {}] bits info: bit_per_offsets_param={}, valid_num={}, all_num={}, ttl_size_offsets_MB={}-----".format(iteration, bit_per_offsets_param.item(), valid_num, all_num, ttl_size_offsets_MB))
             logger.info("\n-----[ITER {}] bits info: bit_per_param={}, valid_num={}, ttl_size_MB={}-----".format(iteration, bit_per_param.item(), valid_num, ttl_size_MB))
 
 
@@ -207,16 +207,22 @@ def training(args_param, dataset, opt, pipe, dataset_name, testing_iterations, s
 
         ssim_loss = (1.0 - ssim(image, gt_image))
         scaling_reg = scaling.prod(dim=1).mean()
+        # lpips_loss = lpips_fn(image, gt_image, normalize=False)
         loss = (1.0 - opt.lambda_dssim) * Ll1 + opt.lambda_dssim * ssim_loss + 0.01*scaling_reg
 
         # if iteration >=3000:
         #     loss = loss + max(1e-3, 0.3 * args_param.lmbda) * torch.mean(torch.sigmoid(gaussians._mask[:, :10, :]))
-
+        # if bit_per_scaling_param is not None:
+        #     if iteration <=15_000:
+        #         factor = 1
+        #     else:
+        #         factor = 5
+        #     loss = loss + factor*args_param.lmbda * bit_per_scaling_param
+                                              
         if bit_per_param is not None:
             _, bit_hash_grid, MB_hash_grid, _ = get_binary_vxl_size((gaussians.get_encoding_params()+1)/2)
             denom = gaussians._anchor.shape[0]*(gaussians.feat_dim+6+3*gaussians.n_offsets)
-            loss = loss + args_param.lmbda * (bit_per_param + 0.1*bit_hash_grid / denom)
-
+            loss = loss + args_param.lmbda * (bit_per_param + bit_hash_grid / denom)
 
 
             # loss = loss + args_param.lmbda * (bit_per_param + 10*bit_triplanes/denom)
@@ -244,13 +250,25 @@ def training(args_param, dataset, opt, pipe, dataset_name, testing_iterations, s
 
                 valid_mask = gaussians.get_mask_anchor.to(torch.bool)[:, 0]
                 # grid_masks_chosen = gaussians.get_mask[valid_mask].to(torch.bool).view(-1)
-                tmp_mask = gaussians.get_scaling[valid_mask][:, 0] < 0.5
+                # tmp_mask = gaussians.get_scaling[valid_mask][:, 0] < 0.5
                 # gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask][:, :1], delta=0.001, save_dir='quant_hist/scaling_xyz')
-                gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask][tmp_mask][:, :1], delta=0.001, save_dir='quant_hist/scaling_xyz/limit', dist='gamma')
+                gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask], delta=0.001, save_dir='quant_hist/scaling_xyz/limit', mapping=True, dist='ggd')
                 # gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask], delta=0.001, save_dir='quant_hist/scaling_xyz/map', mapping=True)
                 # np.savetxt("quant_hist/scaling_xyz/tensor.csv", gaussians.get_scaling[valid_mask][:, 0].cpu().numpy(), delimiter=",")
                 # gaussians.plot_quantized_histograms(gaussians._offset[valid_mask].reshape(-1, 3)[grid_masks_chosen], delta=0.2, save_dir='quant_hist/offsets')
 
+            if iteration == 25_000:
+                valid_mask = gaussians.get_mask_anchor.to(torch.bool)[:, 0]
+                gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask], delta=0.001, save_dir='quant_hist/scaling_25000/limit', dist='ggd', limit=True)
+            if iteration == 20_000:
+                valid_mask = gaussians.get_mask_anchor.to(torch.bool)[:, 0]
+                gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask], delta=0.001, save_dir='quant_hist/scaling_20000/limit', dist='ggd', limit=True)
+            if iteration == 15_000:
+                valid_mask = gaussians.get_mask_anchor.to(torch.bool)[:, 0]
+                gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask], delta=0.001, save_dir='quant_hist/scaling_15000/limit', dist='ggd', limit=True)
+            if iteration == 10000:
+                valid_mask = gaussians.get_mask_anchor.to(torch.bool)[:, 0]
+                gaussians.plot_quantized_histograms(gaussians.get_scaling[valid_mask], delta=0.001, save_dir='quant_hist/scaling_10000/limit', dist='ggd', limit=True)
 
             if iteration == 1:
                 # gaussians.build_beta_R_table()
@@ -262,6 +280,7 @@ def training(args_param, dataset, opt, pipe, dataset_name, testing_iterations, s
                 # tmp_mask = gaussians.get_scaling[:, 0] < 0.5
                 # gaussians.plot_quantized_histograms(gaussians.get_scaling[tmp_mask][:, :1], delta=0.001, save_dir='quant_hist/scaling_start', dist='gengamma')
             #     gaussians.plot_quantized_histograms(gaussians.get_scaling[:, :1], delta=0.001, save_dir='quant_hist/scaling_start', mapping=True)
+
             # Log and save
             # prune and update index
 
@@ -374,22 +393,23 @@ def training_report(tb_writer, dataset_name, iteration, Ll1, loss, l1_loss, elap
     # Report test and samples of training set
     if iteration in testing_iterations:
         scene.gaussians.eval()
+        # scene.update_base_feat()    # require_grad
 
         if 1:
-            if iteration == testing_iterations[-1]:
-                with torch.no_grad():
-                    log_info = scene.gaussians.estimate_final_bits()
-                    logger.info(log_info)
-                if run_codec:  # conduct encoding and decoding
-                    with torch.no_grad():
-                        bit_stream_path = os.path.join(pre_path_name, 'bitstreams')
-                        os.makedirs(bit_stream_path, exist_ok=True)
-                        # conduct encoding
-                        log_info = scene.gaussians.conduct_encoding(pre_path_name=bit_stream_path)
-                        logger.info(log_info)
-                        # conduct decoding
-                        log_info = scene.gaussians.conduct_decoding(pre_path_name=bit_stream_path)
-                        logger.info(log_info)
+            # if iteration == testing_iterations[-1]:
+            #     with torch.no_grad():
+            #         log_info = scene.gaussians.estimate_final_bits(step=iteration)
+            #         logger.info(log_info)
+            #     if run_codec:  # conduct encoding and decoding
+            #         with torch.no_grad():
+            #             bit_stream_path = os.path.join(pre_path_name, 'bitstreams')
+            #             os.makedirs(bit_stream_path, exist_ok=True)
+            #             # conduct encoding
+            #             log_info = scene.gaussians.conduct_encoding(pre_path_name=bit_stream_path)
+            #             logger.info(log_info)
+            #             # conduct decoding
+            #             log_info = scene.gaussians.conduct_decoding(pre_path_name=bit_stream_path)
+            #             logger.info(log_info)
             torch.cuda.empty_cache()
             validation_configs = ({'name': 'test', 'cameras' : scene.getTestCameras()},
                                   {'name': 'train', 'cameras' : [scene.getTrainCameras()[idx % len(scene.getTrainCameras())] for idx in range(5, 30, 5)]})
@@ -535,7 +555,8 @@ def render_sets(args_param, dataset : ModelParams, iteration : int, pipeline : P
             n_features_per_level=args_param.n_features,
             log2_hashmap_size=args_param.log2,
             log2_hashmap_size_2D=args_param.log2_2D,
-            decoded_version=run_codec,
+            # decoded_version=run_codec,
+            decoded_version=False,
             is_synthetic_nerf=is_synthetic_nerf,
         )
         scene = Scene(dataset, gaussians, load_iteration=iteration, shuffle=False)
